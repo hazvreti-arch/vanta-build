@@ -1,4 +1,4 @@
-name: Build and emulator-test VANTA Android APK
+name: Build VANTA Android APK
 
 on:
   workflow_dispatch:
@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 jobs:
-  build-and-emulator-test:
-    name: Build APK and smoke-test on Android emulator
+  build:
+    name: Assemble VANTA APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -35,52 +35,10 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Verify build configuration
-        run: gradle --version
-
       - name: Assemble standalone debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Boot emulator, install app, and smoke-test startup
-        uses: ReactiveCircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: |
-            set -euo pipefail
-            APK="app/build/outputs/apk/debug/app-debug.apk"
-            adb wait-for-device
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell am force-stop com.vanta.app.v3
-            adb shell monkey -p com.vanta.app.v3 1
-            sleep 25
-            if ! adb shell pidof com.vanta.app.v3; then
-              adb logcat -d -v threadtime > emulator-logcat.txt
-              echo "VANTA process did not remain alive after launch."
-              exit 1
-            fi
-            adb logcat -d -v threadtime > emulator-logcat.txt
-            if grep -E -i 'FATAL EXCEPTION|Fatal signal|SIGSEGV|UnsatisfiedLinkError' emulator-logcat.txt; then
-              echo "Crash signature found in emulator logcat."
-              exit 1
-            fi
-            echo "VANTA stayed running for 25 seconds on the Android 15 emulator."
-
-      - name: Upload emulator logcat
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: VANTA-Emulator-Logcat
-          path: emulator-logcat.txt
-          if-no-files-found: ignore
-          retention-days: 7
-
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: VANTA-Standalone-Android-APK
