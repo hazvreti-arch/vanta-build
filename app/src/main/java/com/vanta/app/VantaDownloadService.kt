@@ -17,8 +17,6 @@ import android.util.Log
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.ReturnCode
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
@@ -164,7 +162,7 @@ class VantaDownloadService : Service() {
         activeProgress = item.progress.toInt().coerceIn(0, 98)
         synchronized(progressLock) {
             streamProgress.clear()
-            lastProgress = item.progress.coerceIn(0f, 94f)
+            lastProgress = item.progress.coerceIn(0f, 97f)
             lastStoredProgress = item.progress.coerceIn(0f, 99.8f)
             lastProgressPublishAt = 0L
             lastNotificationAt = 0L
@@ -196,77 +194,48 @@ class VantaDownloadService : Service() {
         try {
             YtDlp.init(applicationContext)
 
-            val finalFile = if (item.mode == "audio") {
-                val audioPrefix = "${prefix}_A_"
-                val audioFuture = startStreamDownload(
-                    item = item,
-                    folder = folder,
-                    filePrefix = audioPrefix,
-                    format = "bestaudio/best",
-                    streamKey = "audio",
-                    progressWeight = 0.94f
-                )
-                val audioFile = awaitStream(audioFuture, folder, audioPrefix)
-                updateTask(item, 96f, "ses akışı indirildi", 0)
-                audioFile
+            Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_init")
+            YtDlp.init(applicationContext)
+            Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_ready")
+
+            val filePrefix = if (item.mode == "audio") "${prefix}_A_" else "${prefix}_V_"
+            val videoFormat = if (item.quality == "best") {
+                "best"
             } else {
-                val videoPrefix = "${prefix}_V_"
-                val audioPrefix = "${prefix}_A_"
-                val videoFormat = if (item.quality == "best") {
-                    "bestvideo/best"
-                } else {
-                    "bestvideo[height<=${item.quality}]/best[height<=${item.quality}]"
-                }
-
-                val videoFuture = startStreamDownload(
-                    item = item,
-                    folder = folder,
-                    filePrefix = videoPrefix,
-                    format = videoFormat,
-                    streamKey = "video",
-                    progressWeight = 0.76f
-                )
-                val audioFuture = startStreamDownload(
-                    item = item,
-                    folder = folder,
-                    filePrefix = audioPrefix,
-                    format = "bestaudio/best",
-                    streamKey = "audio",
-                    progressWeight = 0.18f
-                )
-
-                var videoFile: File? = null
-                var audioFile: File? = null
-                var streamError: Exception? = null
-
-                try {
-                    videoFile = awaitStream(videoFuture, folder, videoPrefix)
-                } catch (e: Exception) {
-                    streamError = e
-                }
-                try {
-                    audioFile = awaitStream(audioFuture, folder, audioPrefix)
-                } catch (e: Exception) {
-                    if (streamError == null) streamError = e
-                }
-
-                if (streamError != null) throw streamError
-                val readyVideo = videoFile
-                    ?: throw IllegalStateException("video akışı bulunamadı.")
-                val readyAudio = audioFile
-                    ?: throw IllegalStateException("ses akışı bulunamadı.")
-
-                updateTask(item, 95f, "video ve ses indirildi", 0)
-                updateTask(item, 96f, "video ve ses cihazda birleştiriliyor", 0)
-                mergeMedia(folder, prefix, readyVideo, readyAudio)
+                "best[height<=${item.quality}]"
             }
+            val format = if (item.mode == "audio") "bestaudio/best" else videoFormat
+            updateTask(
+                item,
+                item.progress.coerceAtLeast(0f),
+                if (item.mode == "audio") "tek ses akışı indiriliyor" else "tek video akışı indiriliyor",
+                0
+            )
+            Log.i("VANTA_PIPELINE", "task=${item.id} stage=single_stream_start mode=${item.mode} format=$format")
+
+            val future = startStreamDownload(
+                item = item,
+                folder = folder,
+                filePrefix = filePrefix,
+                format = format,
+                streamKey = if (item.mode == "audio") "audio" else "video",
+                progressWeight = 0.97f
+            )
+            val finalFile = awaitStream(future, folder, filePrefix)
+            updateTask(item, 97f, "tek akış indirildi, dosya kaydediliyor", 0)
+            Log.i(
+                "VANTA_PIPELINE",
+                "task=${item.id} stage=single_stream_complete bytes=${finalFile.length()} ext=${finalFile.extension}"
+            )
 
             val mime = MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(finalFile.extension.lowercase())
                 ?: if (item.mode == "audio") "audio/*" else "video/*"
 
             updateTask(item, 98f, "dosya Downloads klasörüne kaydediliyor", 0)
+            Log.i("VANTA_PIPELINE", "task=${item.id} stage=media_store_copy_start bytes=${finalFile.length()}")
             val savedUri = publishToDownloads(finalFile, mime, item)
+            Log.i("VANTA_PIPELINE", "task=${item.id} stage=media_store_copy_complete uri=$savedUri")
 
             DownloadStore.upsert(
                 this,
@@ -351,13 +320,8 @@ class VantaDownloadService : Service() {
             val previous = streamProgress[streamKey] ?: 0f
             streamProgress[streamKey] = maxOf(previous, clean)
 
-            val estimated = if (item.mode == "audio") {
-                (streamProgress[streamKey] ?: 0f) * progressWeight
-            } else {
-                (streamProgress["video"] ?: 0f) * 0.76f +
-                    (streamProgress["audio"] ?: 0f) * 0.18f
-            }
-            val monotonic = maxOf(lastProgress, estimated).coerceIn(0f, 94f)
+            val estimated = (streamProgress[streamKey] ?: 0f) * progressWeight
+            val monotonic = maxOf(lastProgress, estimated).coerceIn(0f, 97f)
             lastProgress = monotonic
 
             val now = SystemClock.elapsedRealtime()
@@ -407,38 +371,6 @@ class VantaDownloadService : Service() {
             }
             ?.maxByOrNull { it.lastModified() }
             ?: throw IllegalStateException("indirilen medya akışı bulunamadı.")
-    }
-
-    private fun mergeMedia(
-        folder: File,
-        prefix: String,
-        video: File,
-        audio: File
-    ): File {
-        val mp4 = File(folder, "${prefix}_merged.mp4")
-        val mp4Command =
-            "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
-                "-map 0:v:0 -map 1:a:0 -c copy \"${mp4.absolutePath}\""
-
-        val mp4Session = FFmpegKit.execute(mp4Command)
-        if (ReturnCode.isSuccess(mp4Session.returnCode) && mp4.exists() && mp4.length() > 0L) {
-            return mp4
-        }
-        mp4.delete()
-
-        val mkv = File(folder, "${prefix}_merged.mkv")
-        val mkvCommand =
-            "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
-                "-map 0:v:0 -map 1:a:0 -c copy -f matroska \"${mkv.absolutePath}\""
-        val mkvSession = FFmpegKit.execute(mkvCommand)
-        if (ReturnCode.isSuccess(mkvSession.returnCode) && mkv.exists() && mkv.length() > 0L) {
-            return mkv
-        }
-
-        throw IllegalStateException(
-            "video ve ses birleştirilemedi: " +
-                (mkvSession.output?.takeLast(220) ?: mkvSession.failStackTrace ?: "FFmpeg hatası")
-        )
     }
 
     private fun updateTask(item: DownloadItem, progress: Float, detail: String, eta: Long) {
@@ -498,7 +430,7 @@ class VantaDownloadService : Service() {
                         if (now - lastCopyUpdate >= 500L || copiedBytes >= totalBytes) {
                             val fraction = (copiedBytes.toDouble() / totalBytes.toDouble())
                                 .coerceIn(0.0, 1.0)
-                            val copyProgress = (98f + fraction.toFloat() * 1.8f)
+                            val copyProgress = (97f + fraction.toFloat() * 2.8f)
                                 .coerceAtMost(99.8f)
                             val copyPercent = (fraction * 100.0).toInt()
                             updateTask(item, copyProgress, "kaydediliyor · %${copyPercent}", 0)
