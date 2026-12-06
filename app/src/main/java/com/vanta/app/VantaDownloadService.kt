@@ -159,11 +159,11 @@ class VantaDownloadService : Service() {
     }
 
     private fun runDownload(item: DownloadItem) {
-        activeProgress = item.progress.toInt().coerceIn(0, 98)
+        activeProgress = 0
         synchronized(progressLock) {
             streamProgress.clear()
-            lastProgress = item.progress.coerceIn(0f, 97f)
-            lastStoredProgress = item.progress.coerceIn(0f, 99.8f)
+            lastProgress = 0f
+            lastStoredProgress = 0f
             lastProgressPublishAt = 0L
             lastNotificationAt = 0L
         }
@@ -171,11 +171,9 @@ class VantaDownloadService : Service() {
             this,
             item.copy(
                 status = "running",
-                detail = if (item.progress > 0f) {
-                    "kaldığı yerden devam ediliyor"
-                } else {
-                    "telefon üzerinde indirme motoru başlatılıyor"
-                },
+                progress = 0f,
+                etaSeconds = 0L,
+                detail = "telefon üzerinde tek akış indirme motoru başlatılıyor",
                 error = ""
             )
         )
@@ -198,7 +196,7 @@ class VantaDownloadService : Service() {
             YtDlp.init(applicationContext)
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_ready")
 
-            val filePrefix = if (item.mode == "audio") "${prefix}_A_" else "${prefix}_V_"
+            val filePrefix = if (item.mode == "audio") "${prefix}_S_A_" else "${prefix}_S_V_"
             val videoFormat = if (item.quality == "best") {
                 "best"
             } else {
@@ -207,7 +205,7 @@ class VantaDownloadService : Service() {
             val format = if (item.mode == "audio") "bestaudio/best" else videoFormat
             updateTask(
                 item,
-                item.progress.coerceAtLeast(0f),
+                0f,
                 if (item.mode == "audio") "tek ses akışı indiriliyor" else "tek video akışı indiriliyor",
                 0
             )
