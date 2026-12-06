@@ -12,8 +12,8 @@ android {
         applicationId = "com.vanta.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "3.0"
+        versionCode = 5
+        versionName = "3.1"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -60,9 +60,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Extractor + muxer execute locally on the phone.
+    // Single-stream yt-dlp downloads. No native muxer is needed.
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
-    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.7")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
