@@ -43,3 +43,6 @@ The workflow creates a debug-signed APK for device testing, not a Play Store rel
 ## Third-party components
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for component names, source links and license information.
+
+
+Build workflow: `.github/workflows/android-apk.yml` (manual and main-branch CI).
