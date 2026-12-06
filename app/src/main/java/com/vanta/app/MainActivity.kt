@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             else -> intent.dataString.orEmpty()
         }
-        return Regex("https?://\\\\S+", RegexOption.IGNORE_CASE)
+        return Regex("""https?://\\S+""", RegexOption.IGNORE_CASE)
             .find(sharedText)?.value?.trimEnd('.', ',', ')', ']') ?: ""
     }
 }
@@ -267,21 +267,29 @@ private fun VantaHome(sharedUrl: String) {
                         ) { mode = "audio" }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("KALİTE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                            Text(
-                                if (quality == "best") "en iyi mevcut" else quality + "p ve altı",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    if (mode == "video") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("KALİTE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                                Text(
+                                    if (quality == "best") "en iyi mevcut" else quality + "p ve altı",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            QualityMenu(quality = quality, onQualityChange = { quality = it })
                         }
-                        QualityMenu(quality = quality, onQualityChange = { quality = it })
+                    } else {
+                        Text(
+                            "ses kalitesi kaynakta bulunan en iyi akış",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
                     }
 
                     Button(
