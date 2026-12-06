@@ -135,6 +135,6 @@ object DownloadStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ITEMS, array.toString())
-            .commit()
+            .apply()
     }
 }
