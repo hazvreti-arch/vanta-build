@@ -1,10 +1,10 @@
-# VANTA Android 3.0
+# VANTA Android 3.1
 
-VANTA is a native Android media downloader. The interface is built with Jetpack Compose; extraction, queue state, stream merging and file saving run on the phone.
+VANTA is a native Android media downloader. The interface is built with Jetpack Compose; extraction, queue state, single-stream extraction and file saving run on the phone.
 
 **No VANTA Flask/Render backend and no WebView.** The app does not send media URLs or download tasks to a VANTA server.
 
-## What's new in 3.0
+## What's new in 3.1
 
 - Redesigned dark interface with a restrained purple palette and subtle motion
 - Separate Home, Downloads and Settings screens
@@ -12,7 +12,7 @@ VANTA is a native Android media downloader. The interface is built with Jetpack 
 - Sticky foreground download service with a partial CPU wake lock
 - Recovery after Android reclaims the app process: pending tasks are placed back into the queue when the service or app restarts
 - Keeps yt-dlp partial files and reuses the same task ID/output path on retry
-- Downloads video and audio streams concurrently, then muxes them locally without re-encoding
+- Uses one combined audio/video source stream for video downloads; no local muxing step
 - Saves completed files to `Downloads/VANTA`
 - Share links into VANTA from compatible Android apps
 
@@ -23,14 +23,14 @@ VANTA is a native Android media downloader. The interface is built with Jetpack 
 - ABI: `arm64-v8a`
 - UI: Kotlin + Jetpack Compose
 - Extractor: yt-dlp embedded via the community `yt-dlp-android` library
-- Muxer: community-maintained FFmpegKit LGPL build
+- No FFmpeg/FFmpegKit dependency is shipped; video is saved as the source's combined A/V format
 - No VANTA backend is required
 
 The app needs internet access to retrieve media from the original source. Android can still stop processes in exceptional cases, and a user force-stop prevents automatic service restarts until the app is opened again. VANTA stores queue state and keeps partial files so it can attempt to continue the same task after reopening.
 
-The free yt-dlp Android wrapper uses standard HTTP and does not include browser TLS-fingerprint impersonation. Some source sites may reject that connection method or change their extraction formats; no downloader can guarantee every URL. When a source permits access, the app selects the best available format within the chosen resolution limit. Video and audio are fetched in parallel and merged on the device.
+The free yt-dlp Android wrapper uses standard HTTP and does not include browser TLS-fingerprint impersonation. Some source sites may reject that connection method or change their extraction formats; no downloader can guarantee every URL. Video mode now chooses a single format which already contains both audio and video, avoiding a local FFmpeg merge. This is more stable and reduces native memory use, but some sites (including YouTube in many cases) may expose a lower maximum resolution for a combined single-file format than for separate video/audio streams. Audio-only mode saves the best audio stream in the source format.
 
-For audio-only mode, the app saves the best audio stream in the source format. For video, it attempts MP4 stream-copy muxing and falls back to MKV when required.
+The download service records its last stage in the local queue so an interrupted task can show where it stopped.
 
 Use the app only for media you own or have permission to download, and follow the source platform's terms and applicable law.
 
