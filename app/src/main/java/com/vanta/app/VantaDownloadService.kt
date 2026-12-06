@@ -190,8 +190,6 @@ class VantaDownloadService : Service() {
 
         val prefix = "VANTA_${item.id.take(8)}"
         try {
-            YtDlp.init(applicationContext)
-
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_init")
             YtDlp.init(applicationContext)
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_ready")
