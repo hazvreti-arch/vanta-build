@@ -863,9 +863,10 @@ private fun DownloadCard(
                 )
             } else if (item.status == "interrupted") {
                 Text(
-                    "uygulama yeniden açıldığında indirme kuyruğa alınacak",
+                    "indirme kesildi · son kayıtlı aşama: ${item.detail.ifBlank { "bilinmiyor" }}",
                     color = Color(0xFFFFC078),
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
                 )
             }
 
@@ -952,7 +953,7 @@ private fun SettingsScreen(items: List<DownloadItem>) {
         SettingsTile(
             icon = Icons.Default.AutoAwesome,
             title = "arayüz",
-            value = "VANTA 3.0 · yumuşak animasyonlar"
+            value = "VANTA 3.1 · tek akış indirme"
         )
 
         Card(
