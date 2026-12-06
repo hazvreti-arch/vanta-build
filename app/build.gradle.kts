@@ -11,9 +11,9 @@ android {
     defaultConfig {
         applicationId = "com.vanta.app"
         minSdk = 29
-        targetSdk = 35
-        versionCode = 3
-        versionName = "2.1"
+        targetSdk = 34
+        versionCode = 4
+        versionName = "3.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -21,7 +21,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".v3"
             versionNameSuffix = "-debug"
         }
         release {
@@ -52,6 +52,7 @@ android {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
@@ -59,7 +60,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // On-device extractor and media muxer. No VANTA backend.
+    // Extractor + muxer execute locally on the phone.
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.7")
 
