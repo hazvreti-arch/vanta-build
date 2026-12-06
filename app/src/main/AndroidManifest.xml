@@ -8,6 +8,8 @@
         android:name=".VantaApplication"
         android:allowBackup="false"
         android:label="VANTA"
+        android:icon="@drawable/ic_vanta"
+        android:roundIcon="@drawable/ic_vanta"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
