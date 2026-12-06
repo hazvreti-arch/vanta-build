@@ -66,17 +66,46 @@ object DownloadStore {
         persist(context, restored)
     }
 
+    /**
+     * Converts work that was active when Android stopped the app back into
+     * queued work. The ID and output filename stay unchanged so yt-dlp can
+     * continue from its existing .part file rather than starting a new task.
+     */
+    fun requeueInterrupted(context: Context): Boolean = synchronized(lock) {
+        val hasRecoverable = mutableItems.value.any {
+            it.status == "interrupted" && it.fileUri.isBlank()
+        }
+        if (!hasRecoverable) return@synchronized false
+
+        val updated = mutableItems.value.map { item ->
+            if (item.status == "interrupted" && item.fileUri.isBlank()) {
+                item.copy(
+                    status = "queued",
+                    detail = "kaldığı yerden devam etmek için sırada",
+                    error = ""
+                )
+            } else item
+        }
+        mutableItems.value = updated
+        persist(context, updated)
+        true
+    }
+
+    fun hasPendingWork(): Boolean = mutableItems.value.any {
+        it.status == "queued" || it.status == "interrupted" || it.status == "running"
+    }
+
     fun upsert(context: Context, item: DownloadItem) = synchronized(lock) {
         val updated = (listOf(item) + mutableItems.value.filterNot { it.id == item.id })
             .sortedByDescending { it.createdAt }
-            .take(60)
+            .take(80)
         mutableItems.value = updated
         persist(context, updated)
     }
 
     fun clearFinished(context: Context) = synchronized(lock) {
         val updated = mutableItems.value.filter {
-            it.status == "queued" || it.status == "running"
+            it.status == "queued" || it.status == "running" || it.status == "interrupted"
         }
         mutableItems.value = updated
         persist(context, updated)
@@ -106,6 +135,6 @@ object DownloadStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_ITEMS, array.toString())
-            .apply()
+            .commit()
     }
 }
