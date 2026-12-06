@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             else -> intent.dataString.orEmpty()
         }
-        return Regex("""https?://\\S+""", RegexOption.IGNORE_CASE)
+        return Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
             .find(sharedText)?.value?.trimEnd('.', ',', ')', ']') ?: ""
     }
 }
