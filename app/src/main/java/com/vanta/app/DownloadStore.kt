@@ -73,12 +73,12 @@ object DownloadStore {
      */
     fun requeueInterrupted(context: Context): Boolean = synchronized(lock) {
         val hasRecoverable = mutableItems.value.any {
-            it.status == "interrupted" && it.fileUri.isBlank()
+            (it.status == "interrupted" || it.status == "running") && it.fileUri.isBlank()
         }
         if (!hasRecoverable) return@synchronized false
 
         val updated = mutableItems.value.map { item ->
-            if (item.status == "interrupted" && item.fileUri.isBlank()) {
+            if ((item.status == "interrupted" || item.status == "running") && item.fileUri.isBlank()) {
                 item.copy(
                     status = "queued",
                     detail = "kaldığı yerden devam etmek için sırada",
