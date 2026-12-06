@@ -148,7 +148,7 @@ class VantaDownloadService : Service() {
                 val videoFormat = if (item.quality == "best") {
                     "bestvideo"
                 } else {
-                    "bestvideo[height<=${item.quality}]/bestvideo"
+                    "bestvideo[height<=${item.quality}]"
                 }
 
                 val videoFile = downloadStream(
