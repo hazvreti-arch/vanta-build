@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
@@ -19,13 +20,17 @@ import com.arthenica.ffmpegkit.ReturnCode
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
+import dev.ffmpegkit_maintained.ytdlp.YtDlpResponse
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 
 class VantaDownloadService : Service() {
     companion object {
         const val ACTION_ENQUEUE = "com.vanta.app.ENQUEUE"
+        const val ACTION_RESUME = "com.vanta.app.RESUME"
         const val EXTRA_ID = "download_id"
         const val EXTRA_URL = "download_url"
         const val EXTRA_MODE = "download_mode"
@@ -33,47 +38,64 @@ class VantaDownloadService : Service() {
 
         private const val CHANNEL_ID = "vanta_downloads"
         private const val NOTIFICATION_ID = 6201
+
+        @Volatile
+        var serviceActive: Boolean = false
+            private set
     }
 
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val stateLock = Any()
     @Volatile private var workerRunning = false
     @Volatile private var activeProgress = 0
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
+        serviceActive = true
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action != ACTION_ENQUEUE) return START_NOT_STICKY
+        if (intent == null || intent.action == ACTION_RESUME) {
+            DownloadStore.requeueInterrupted(this)
+        }
 
-        val id = intent.getStringExtra(EXTRA_ID) ?: UUID.randomUUID().toString()
-        val url = intent.getStringExtra(EXTRA_URL).orEmpty()
-        val mode = intent.getStringExtra(EXTRA_MODE) ?: "video"
-        val quality = intent.getStringExtra(EXTRA_QUALITY) ?: "best"
+        if (intent?.action == ACTION_ENQUEUE) {
+            val id = intent.getStringExtra(EXTRA_ID) ?: UUID.randomUUID().toString()
+            val url = intent.getStringExtra(EXTRA_URL).orEmpty()
+            val mode = intent.getStringExtra(EXTRA_MODE) ?: "video"
+            val quality = intent.getStringExtra(EXTRA_QUALITY) ?: "best"
 
-        if (url.isBlank()) {
+            if (url.isBlank()) {
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+
+            val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "Medya"
+            val current = DownloadStore.items.value.firstOrNull { it.id == id }
+            val queued = (current ?: DownloadItem(
+                id = id,
+                url = url,
+                title = host,
+                mode = mode,
+                quality = quality,
+                status = "queued"
+            )).copy(
+                url = url,
+                mode = mode,
+                quality = quality,
+                status = "queued",
+                error = "",
+                detail = "sırada"
+            )
+            DownloadStore.upsert(this, queued)
+        }
+
+        val hasQueued = DownloadStore.items.value.any { it.status == "queued" }
+        if (!hasQueued) {
             stopSelfResult(startId)
             return START_NOT_STICKY
-        }
-
-        val alreadyQueued = DownloadStore.items.value.any {
-            it.id == id && (it.status == "queued" || it.status == "running")
-        }
-        if (!alreadyQueued) {
-            val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "Medya"
-            DownloadStore.upsert(
-                this,
-                DownloadItem(
-                    id = id,
-                    url = url,
-                    title = host,
-                    mode = mode,
-                    quality = quality,
-                    status = "queued"
-                )
-            )
         }
 
         synchronized(stateLock) {
@@ -81,14 +103,35 @@ class VantaDownloadService : Service() {
                 workerRunning = true
                 startForeground(
                     NOTIFICATION_ID,
-                    buildNotification("İndirme kuyruğu hazırlanıyor", 0)
+                    buildNotification("indirme kuyruğu hazırlanıyor", activeProgress)
                 )
+                acquireWakeLock()
                 executor.execute { processQueue(startId) }
             } else {
-                updateNotification("Yeni görev sıraya eklendi", activeProgress)
+                updateNotification("yeni görev sıraya eklendi", activeProgress)
             }
         }
-        return START_NOT_STICKY
+
+        return START_STICKY
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        wakeLock = power.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "VANTA:DownloadQueue"
+        ).apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
     }
 
     private fun processQueue(startId: Int) {
@@ -99,32 +142,39 @@ class VantaDownloadService : Service() {
 
             if (next == null) {
                 synchronized(stateLock) { workerRunning = false }
+                releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
+                serviceActive = false
                 stopSelfResult(startId)
                 return
             }
+
             runDownload(next)
         }
     }
 
     private fun runDownload(item: DownloadItem) {
-        activeProgress = 0
+        activeProgress = item.progress.toInt().coerceIn(0, 98)
         DownloadStore.upsert(
             this,
             item.copy(
                 status = "running",
-                detail = "telefon üzerinde indirme motoru başlatılıyor",
+                detail = if (item.progress > 0f) {
+                    "kaldığı yerden devam ediliyor"
+                } else {
+                    "telefon üzerinde indirme motoru başlatılıyor"
+                },
                 error = ""
             )
         )
-        updateNotification("Kaynak hazırlanıyor", 0)
+        updateNotification("kaynak hazırlanıyor", activeProgress)
 
         val folder = File(
             getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir,
             "vanta-temp"
         )
         if (!folder.exists() && !folder.mkdirs()) {
-            fail(item, "Geçici indirme klasörü oluşturulamadı.")
+            fail(item, "geçici indirme klasörü oluşturulamadı.")
             return
         }
 
@@ -134,42 +184,74 @@ class VantaDownloadService : Service() {
 
             val finalFile = if (item.mode == "audio") {
                 val audioPrefix = "${prefix}_A_"
-                downloadStream(
+                val audioProgress = AtomicInteger(0)
+                val audioFuture = startStreamDownload(
                     item = item,
                     folder = folder,
                     filePrefix = audioPrefix,
-                    format = "bestaudio",
-                    progressStart = 0f,
-                    progressSpan = 94f
+                    format = "bestaudio/best",
+                    progress = audioProgress,
+                    progressWeight = 0.94f,
+                    progressOffset = 0f,
+                    companionProgress = null
                 )
+                awaitStream(audioFuture, folder, audioPrefix)
             } else {
                 val videoPrefix = "${prefix}_V_"
                 val audioPrefix = "${prefix}_A_"
+                val videoProgress = AtomicInteger(0)
+                val audioProgress = AtomicInteger(0)
+
                 val videoFormat = if (item.quality == "best") {
-                    "bestvideo"
+                    "bestvideo/best"
                 } else {
-                    "bestvideo[height<=${item.quality}]"
+                    "bestvideo[height<=${item.quality}]/best[height<=${item.quality}]"
                 }
 
-                val videoFile = downloadStream(
+                val videoFuture = startStreamDownload(
                     item = item,
                     folder = folder,
                     filePrefix = videoPrefix,
                     format = videoFormat,
-                    progressStart = 0f,
-                    progressSpan = 78f
+                    progress = videoProgress,
+                    progressWeight = 0.76f,
+                    progressOffset = 0f,
+                    companionProgress = audioProgress
                 )
-                val audioFile = downloadStream(
+                val audioFuture = startStreamDownload(
                     item = item,
                     folder = folder,
                     filePrefix = audioPrefix,
-                    format = "bestaudio",
-                    progressStart = 78f,
-                    progressSpan = 17f
+                    format = "bestaudio/best",
+                    progress = audioProgress,
+                    progressWeight = 0.18f,
+                    progressOffset = 76f,
+                    companionProgress = videoProgress
                 )
 
+                var videoFile: File? = null
+                var audioFile: File? = null
+                var streamError: Exception? = null
+
+                try {
+                    videoFile = awaitStream(videoFuture, folder, videoPrefix)
+                } catch (e: Exception) {
+                    streamError = e
+                }
+                try {
+                    audioFile = awaitStream(audioFuture, folder, audioPrefix)
+                } catch (e: Exception) {
+                    if (streamError == null) streamError = e
+                }
+
+                if (streamError != null) throw streamError
+                val readyVideo = videoFile
+                    ?: throw IllegalStateException("video akışı bulunamadı.")
+                val readyAudio = audioFile
+                    ?: throw IllegalStateException("ses akışı bulunamadı.")
+
                 updateTask(item, 96f, "video ve ses cihazda birleştiriliyor", 0)
-                mergeMedia(folder, prefix, videoFile, audioFile)
+                mergeMedia(folder, prefix, readyVideo, readyAudio)
             }
 
             val mime = MimeTypeMap.getSingleton()
@@ -178,6 +260,7 @@ class VantaDownloadService : Service() {
 
             updateTask(item, 98f, "dosya Downloads klasörüne kaydediliyor", 0)
             val savedUri = publishToDownloads(finalFile, mime)
+
             DownloadStore.upsert(
                 this,
                 item.copy(
@@ -198,28 +281,29 @@ class VantaDownloadService : Service() {
                 ?.forEach { it.delete() }
 
             activeProgress = 100
-            updateNotification("İndirme tamamlandı", 100)
+            updateNotification("indirme tamamlandı", 100)
         } catch (e: Exception) {
             val cause = if (e is ExecutionException) e.cause ?: e else e
+            val current = DownloadStore.items.value.firstOrNull { it.id == item.id } ?: item
             fail(
-                item,
-                cause.message?.lineSequence()?.firstOrNull()?.take(220)
-                    ?: "İndirme başarısız oldu. Bağlantıyı ve kaynağı kontrol et."
+                current,
+                cause.message?.lineSequence()?.firstOrNull()?.take(240)
+                    ?: "indirme başarısız oldu. bağlantıyı ve kaynak erişimini kontrol et."
             )
-            folder.listFiles()
-                ?.filter { it.isFile && it.name.startsWith(prefix) }
-                ?.forEach { it.delete() }
+            // Keep partial files so retrying the same task can continue them.
         }
     }
 
-    private fun downloadStream(
+    private fun startStreamDownload(
         item: DownloadItem,
         folder: File,
         filePrefix: String,
         format: String,
-        progressStart: Float,
-        progressSpan: Float
-    ): File {
+        progress: AtomicInteger,
+        progressWeight: Float,
+        progressOffset: Float,
+        companionProgress: AtomicInteger?
+    ): Future<YtDlpResponse> {
         val template = File(folder, "${filePrefix}%(title).120B.%(ext)s").absolutePath
         val request = YtDlpRequest(item.url)
             .setOutputTemplate(template)
@@ -227,37 +311,55 @@ class VantaDownloadService : Service() {
             .addOption("--restrict-filenames")
             .addOption("-f", format)
 
-        val response = YtDlp.executeAsync(
+        return YtDlp.executeAsync(
             request,
             object : DownloadProgressCallback {
                 override fun onProgressUpdate(
-                    progress: Float,
+                    value: Float,
                     etaInSeconds: Long,
                     line: String
                 ) {
-                    val mapped = (progressStart + (progress.coerceIn(0f, 100f) / 100f) * progressSpan)
-                        .coerceIn(0f, 99f)
-                    activeProgress = mapped.toInt()
-                    updateTask(item, mapped, line.take(160), etaInSeconds)
-                    updateNotification("İndiriliyor · %${mapped.toInt()}", mapped.toInt())
+                    progress.set(value.toInt().coerceIn(0, 100))
+                    val other = companionProgress?.get()?.coerceIn(0, 100) ?: 0
+                    val blended = (
+                        progressOffset +
+                            progress.get() * progressWeight +
+                            if (progressOffset == 0f) other * 0.18f else other * 0.76f
+                        ).coerceIn(0f, 95f)
+
+                    activeProgress = blended.toInt()
+                    updateTask(item, blended, line.take(150), etaInSeconds)
+                    updateNotification(
+                        "indiriliyor · %${blended.toInt()}",
+                        blended.toInt()
+                    )
                 }
             }
-        ).get()
+        )
+    }
 
+    private fun awaitStream(
+        future: Future<YtDlpResponse>,
+        folder: File,
+        filePrefix: String
+    ): File {
+        val response = future.get()
         if (!response.isSuccess) {
             throw IllegalStateException(
                 response.errorOutput.ifBlank {
-                    "Kaynak indirmeyi tamamlayamadı (kod ${response.exitCode})."
+                    "kaynak indirmeyi tamamlayamadı (kod ${response.exitCode})."
                 }
             )
         }
 
         return folder.listFiles()
             ?.filter {
-                it.isFile && it.name.startsWith(filePrefix) && !it.name.endsWith(".part")
+                it.isFile &&
+                    it.name.startsWith(filePrefix) &&
+                    !it.name.endsWith(".part")
             }
             ?.maxByOrNull { it.lastModified() }
-            ?: throw IllegalStateException("İndirilen medya akışı bulunamadı.")
+            ?: throw IllegalStateException("indirilen medya akışı bulunamadı.")
     }
 
     private fun mergeMedia(
@@ -269,7 +371,7 @@ class VantaDownloadService : Service() {
         val mp4 = File(folder, "${prefix}_merged.mp4")
         val mp4Command =
             "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
-            "-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart \"${mp4.absolutePath}\""
+                "-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart \"${mp4.absolutePath}\""
 
         val mp4Session = FFmpegKit.execute(mp4Command)
         if (ReturnCode.isSuccess(mp4Session.returnCode) && mp4.exists() && mp4.length() > 0L) {
@@ -277,18 +379,17 @@ class VantaDownloadService : Service() {
         }
         mp4.delete()
 
-        // Some source codecs do not fit in MP4. Matroska preserves them without re-encoding.
         val mkv = File(folder, "${prefix}_merged.mkv")
         val mkvCommand =
             "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
-            "-map 0:v:0 -map 1:a:0 -c copy -f matroska \"${mkv.absolutePath}\""
+                "-map 0:v:0 -map 1:a:0 -c copy -f matroska \"${mkv.absolutePath}\""
         val mkvSession = FFmpegKit.execute(mkvCommand)
         if (ReturnCode.isSuccess(mkvSession.returnCode) && mkv.exists() && mkv.length() > 0L) {
             return mkv
         }
 
         throw IllegalStateException(
-            "Video ve ses birleştirilemedi: " +
+            "video ve ses birleştirilemedi: " +
                 (mkvSession.output?.takeLast(220) ?: mkvSession.failStackTrace ?: "FFmpeg hatası")
         )
     }
@@ -318,11 +419,11 @@ class VantaDownloadService : Service() {
         }
 
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Telefonun Downloads klasörüne kayıt açılamadı.")
+            ?: throw IllegalStateException("telefonun Downloads klasörüne kayıt açılamadı.")
 
         try {
             val output = contentResolver.openOutputStream(uri, "w")
-                ?: throw IllegalStateException("Dosya yazma akışı açılamadı.")
+                ?: throw IllegalStateException("dosya yazma akışı açılamadı.")
             output.use { stream ->
                 source.inputStream().use { input -> input.copyTo(stream) }
             }
@@ -342,13 +443,12 @@ class VantaDownloadService : Service() {
             this,
             item.copy(
                 status = "error",
-                progress = 0f,
                 etaSeconds = 0,
-                detail = "İndirme tamamlanamadı",
+                detail = "indirme tamamlanamadı · tekrar deneyebilirsin",
                 error = message
             )
         )
-        updateNotification("İndirme hatası", 0)
+        updateNotification("indirme hatası", activeProgress)
     }
 
     private fun buildNotification(text: String, progress: Int): Notification {
@@ -359,6 +459,7 @@ class VantaDownloadService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("VANTA")
@@ -382,7 +483,7 @@ class VantaDownloadService : Service() {
                 "VANTA indirmeleri",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Yerel medya indirmelerinin durumunu gösterir"
+                description = "yerel medya indirmelerinin durumunu gösterir"
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
@@ -391,7 +492,9 @@ class VantaDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        releaseWakeLock()
         executor.shutdown()
+        serviceActive = false
         super.onDestroy()
     }
 }
