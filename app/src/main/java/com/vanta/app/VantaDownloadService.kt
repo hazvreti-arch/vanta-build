@@ -14,6 +14,8 @@ import android.os.IBinder
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
@@ -127,76 +129,55 @@ class VantaDownloadService : Service() {
         }
 
         val prefix = "VANTA_${item.id.take(8)}"
-        val template = File(folder, "${prefix}_%(title).120B.%(ext)s").absolutePath
-
         try {
             YtDlp.init(applicationContext)
 
-            // This selects a single file containing its own audio/video streams.
-            // It avoids a server and does not depend on an FFmpeg executable.
-            val format = when {
-                item.mode == "audio" -> "bestaudio"
-                item.quality == "best" -> "best"
-                else -> "best[height<=${item.quality}]/best"
-            }
-
-            val request = YtDlpRequest(item.url)
-                .setOutputTemplate(template)
-                .addOption("--no-playlist")
-                .addOption("--restrict-filenames")
-                .addOption("-f", format)
-
-            val future = YtDlp.executeAsync(
-                request,
-                object : DownloadProgressCallback {
-                    override fun onProgressUpdate(
-                        progress: Float,
-                        etaInSeconds: Long,
-                        line: String
-                    ) {
-                        val safeProgress = progress.coerceIn(0f, 100f)
-                        activeProgress = safeProgress.toInt()
-                        val current = DownloadStore.items.value.firstOrNull { it.id == item.id }
-                        if (current != null) {
-                            DownloadStore.upsert(
-                                this@VantaDownloadService,
-                                current.copy(
-                                    status = "running",
-                                    progress = safeProgress,
-                                    etaSeconds = etaInSeconds.coerceAtLeast(0),
-                                    detail = line.take(160)
-                                )
-                            )
-                        }
-                        updateNotification(
-                            "İndiriliyor · %${safeProgress.toInt()}",
-                            safeProgress.toInt()
-                        )
-                    }
-                }
-            )
-
-            val response = future.get()
-            if (!response.isSuccess) {
-                throw IllegalStateException(
-                    response.errorOutput.ifBlank {
-                        "Kaynak indirmeyi tamamlayamadı (kod ${response.exitCode})."
-                    }
+            val finalFile = if (item.mode == "audio") {
+                val audioPrefix = "${prefix}_A_"
+                downloadStream(
+                    item = item,
+                    folder = folder,
+                    filePrefix = audioPrefix,
+                    format = "bestaudio",
+                    progressStart = 0f,
+                    progressSpan = 94f
                 )
-            }
-
-            val file = folder.listFiles()
-                ?.filter {
-                    it.isFile && it.name.startsWith(prefix) && !it.name.endsWith(".part")
+            } else {
+                val videoPrefix = "${prefix}_V_"
+                val audioPrefix = "${prefix}_A_"
+                val videoFormat = if (item.quality == "best") {
+                    "bestvideo"
+                } else {
+                    "bestvideo[height<=${item.quality}]/bestvideo"
                 }
-                ?.maxByOrNull { it.lastModified() }
-                ?: throw IllegalStateException("İndirme bitti ancak çıktı dosyası bulunamadı.")
+
+                val videoFile = downloadStream(
+                    item = item,
+                    folder = folder,
+                    filePrefix = videoPrefix,
+                    format = videoFormat,
+                    progressStart = 0f,
+                    progressSpan = 78f
+                )
+                val audioFile = downloadStream(
+                    item = item,
+                    folder = folder,
+                    filePrefix = audioPrefix,
+                    format = "bestaudio",
+                    progressStart = 78f,
+                    progressSpan = 17f
+                )
+
+                updateTask(item, 96f, "video ve ses cihazda birleştiriliyor", 0)
+                mergeMedia(folder, prefix, videoFile, audioFile)
+            }
 
             val mime = MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(file.extension.lowercase())
+                .getMimeTypeFromExtension(finalFile.extension.lowercase())
                 ?: if (item.mode == "audio") "audio/*" else "video/*"
 
-            val savedUri = publishToDownloads(file, mime)
+            updateTask(item, 98f, "dosya Downloads klasörüne kaydediliyor", 0)
+            val savedUri = publishToDownloads(finalFile, mime)
             DownloadStore.upsert(
                 this,
                 item.copy(
@@ -205,13 +186,17 @@ class VantaDownloadService : Service() {
                     etaSeconds = 0,
                     detail = "Downloads/VANTA klasörüne kaydedildi",
                     fileUri = savedUri.toString(),
-                    fileName = file.name,
+                    fileName = finalFile.name,
                     mimeType = mime,
-                    sizeBytes = file.length(),
+                    sizeBytes = finalFile.length(),
                     error = ""
                 )
             )
-            file.delete()
+
+            folder.listFiles()
+                ?.filter { it.isFile && it.name.startsWith(prefix) }
+                ?.forEach { it.delete() }
+
             activeProgress = 100
             updateNotification("İndirme tamamlandı", 100)
         } catch (e: Exception) {
@@ -225,6 +210,100 @@ class VantaDownloadService : Service() {
                 ?.filter { it.isFile && it.name.startsWith(prefix) }
                 ?.forEach { it.delete() }
         }
+    }
+
+    private fun downloadStream(
+        item: DownloadItem,
+        folder: File,
+        filePrefix: String,
+        format: String,
+        progressStart: Float,
+        progressSpan: Float
+    ): File {
+        val template = File(folder, "${filePrefix}%(title).120B.%(ext)s").absolutePath
+        val request = YtDlpRequest(item.url)
+            .setOutputTemplate(template)
+            .addOption("--no-playlist")
+            .addOption("--restrict-filenames")
+            .addOption("-f", format)
+
+        val response = YtDlp.executeAsync(
+            request,
+            object : DownloadProgressCallback {
+                override fun onProgressUpdate(
+                    progress: Float,
+                    etaInSeconds: Long,
+                    line: String
+                ) {
+                    val mapped = (progressStart + (progress.coerceIn(0f, 100f) / 100f) * progressSpan)
+                        .coerceIn(0f, 99f)
+                    activeProgress = mapped.toInt()
+                    updateTask(item, mapped, line.take(160), etaInSeconds)
+                    updateNotification("İndiriliyor · %${mapped.toInt()}", mapped.toInt())
+                }
+            }
+        ).get()
+
+        if (!response.isSuccess) {
+            throw IllegalStateException(
+                response.errorOutput.ifBlank {
+                    "Kaynak indirmeyi tamamlayamadı (kod ${response.exitCode})."
+                }
+            )
+        }
+
+        return folder.listFiles()
+            ?.filter {
+                it.isFile && it.name.startsWith(filePrefix) && !it.name.endsWith(".part")
+            }
+            ?.maxByOrNull { it.lastModified() }
+            ?: throw IllegalStateException("İndirilen medya akışı bulunamadı.")
+    }
+
+    private fun mergeMedia(
+        folder: File,
+        prefix: String,
+        video: File,
+        audio: File
+    ): File {
+        val mp4 = File(folder, "${prefix}_merged.mp4")
+        val mp4Command =
+            "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
+            "-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart \"${mp4.absolutePath}\""
+
+        val mp4Session = FFmpegKit.execute(mp4Command)
+        if (ReturnCode.isSuccess(mp4Session.returnCode) && mp4.exists() && mp4.length() > 0L) {
+            return mp4
+        }
+        mp4.delete()
+
+        // Some source codecs do not fit in MP4. Matroska preserves them without re-encoding.
+        val mkv = File(folder, "${prefix}_merged.mkv")
+        val mkvCommand =
+            "-y -i \"${video.absolutePath}\" -i \"${audio.absolutePath}\" " +
+            "-map 0:v:0 -map 1:a:0 -c copy -f matroska \"${mkv.absolutePath}\""
+        val mkvSession = FFmpegKit.execute(mkvCommand)
+        if (ReturnCode.isSuccess(mkvSession.returnCode) && mkv.exists() && mkv.length() > 0L) {
+            return mkv
+        }
+
+        throw IllegalStateException(
+            "Video ve ses birleştirilemedi: " +
+                (mkvSession.output?.takeLast(220) ?: mkvSession.failStackTrace ?: "FFmpeg hatası")
+        )
+    }
+
+    private fun updateTask(item: DownloadItem, progress: Float, detail: String, eta: Long) {
+        val current = DownloadStore.items.value.firstOrNull { it.id == item.id } ?: item
+        DownloadStore.upsert(
+            this,
+            current.copy(
+                status = "running",
+                progress = progress.coerceIn(0f, 99f),
+                etaSeconds = eta.coerceAtLeast(0),
+                detail = detail
+            )
+        )
     }
 
     private fun publishToDownloads(source: File, mimeType: String): Uri {
