@@ -320,12 +320,16 @@ class VantaDownloadService : Service() {
                     line: String
                 ) {
                     progress.set(value.toInt().coerceIn(0, 100))
-                    val other = companionProgress?.get()?.coerceIn(0, 100) ?: 0
-                    val blended = (
-                        progressOffset +
-                            progress.get() * progressWeight +
-                            if (progressOffset == 0f) other * 0.18f else other * 0.76f
-                        ).coerceIn(0f, 95f)
+                    val blended = if (companionProgress == null) {
+                        (progress.get() * progressWeight).coerceIn(0f, 95f)
+                    } else {
+                        val other = companionProgress.get().coerceIn(0, 100)
+                        if (progressOffset == 0f) {
+                            (progress.get() * 0.76f + other * 0.18f).coerceIn(0f, 95f)
+                        } else {
+                            (other * 0.76f + progress.get() * 0.18f).coerceIn(0f, 95f)
+                        }
+                    }
 
                     activeProgress = blended.toInt()
                     updateTask(item, blended, line.take(150), etaInSeconds)
