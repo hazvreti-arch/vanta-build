@@ -13,4 +13,10 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "VANTA"
+includeBuild("yt-dlp-android") {
+    dependencySubstitution {
+        substitute(module("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2"))
+            .using(project(":library"))
+    }
+}
 include(":app")

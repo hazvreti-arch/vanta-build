@@ -12,8 +12,8 @@ android {
         applicationId = "com.vanta.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "3.2"
+        versionCode = 8
+        versionName = "3.4"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -60,7 +60,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Single-stream yt-dlp downloads. No native muxer is needed.
+    // This Maven coordinate is substituted with the checked-out current upstream
+    // source build in settings.gradle.kts (yt-dlp 2026.11.23, certifi 2026.11.20).
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
