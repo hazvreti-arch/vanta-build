@@ -281,7 +281,7 @@ class VantaDownloadService : Service() {
         return runCatching {
             WebSettings.getDefaultUserAgent(applicationContext)
         }.getOrNull()?.takeIf { it.startsWith("Mozilla/5.0") }
-            ?: "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Mobile Safari/537.36"
+            ?: "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 
     private fun videoFormatFor(quality: String): String {
@@ -311,11 +311,11 @@ class VantaDownloadService : Service() {
             .addOption("--no-playlist")
             .addOption("--restrict-filenames")
             .addOption("--user-agent", currentAndroidUserAgent())
-            .addOption("--socket-timeout", "25")
-            .addOption("--retries", "8")
-            .addOption("--fragment-retries", "8")
-            .addOption("--extractor-retries", "3")
-            .addOption("--file-access-retries", "3")
+            .addOption("--socket-timeout", "30")
+            .addOption("--retries", "12")
+            .addOption("--fragment-retries", "12")
+            .addOption("--extractor-retries", "5")
+            .addOption("--file-access-retries", "5")
             .addOption("--retry-sleep", "linear=1::3")
             .addOption("-f", format)
 
