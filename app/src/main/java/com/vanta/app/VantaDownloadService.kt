@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import android.webkit.WebSettings
 import androidx.core.app.NotificationCompat
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
@@ -37,6 +38,8 @@ class VantaDownloadService : Service() {
 
         private const val CHANNEL_ID = "vanta_downloads"
         private const val NOTIFICATION_ID = 6201
+        private val ytDlpInitLock = Any()
+        @Volatile private var ytDlpInitialized = false
 
         @Volatile
         var serviceActive: Boolean = false
@@ -191,16 +194,15 @@ class VantaDownloadService : Service() {
         val prefix = "VANTA_${item.id.take(8)}"
         try {
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_init")
-            YtDlp.init(applicationContext)
+            ensureYtDlpInitialized()
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=yt_dlp_ready")
 
             val filePrefix = if (item.mode == "audio") "${prefix}_S_A_" else "${prefix}_S_V_"
-            val videoFormat = if (item.quality == "best") {
-                "best"
+            val format = if (item.mode == "audio") {
+                "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best"
             } else {
-                "best[height<=${item.quality}]"
+                videoFormatFor(item.quality)
             }
-            val format = if (item.mode == "audio") "bestaudio/best" else videoFormat
             updateTask(
                 item,
                 0f,
@@ -267,6 +269,34 @@ class VantaDownloadService : Service() {
         }
     }
 
+    private fun ensureYtDlpInitialized() {
+        synchronized(ytDlpInitLock) {
+            if (ytDlpInitialized) return
+            YtDlp.init(applicationContext)
+            ytDlpInitialized = true
+        }
+    }
+
+    private fun currentAndroidUserAgent(): String {
+        return runCatching {
+            WebSettings.getDefaultUserAgent(applicationContext)
+        }.getOrNull()?.takeIf { it.startsWith("Mozilla/5.0") }
+            ?: "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Mobile Safari/537.36"
+    }
+
+    private fun videoFormatFor(quality: String): String {
+        val cap = quality.toIntOrNull()
+        val compatibleMp4 = "[ext=mp4][vcodec^=avc1][acodec^=mp4a]"
+        val mp4 = "[ext=mp4]"
+        return if (cap == null) {
+            "best$compatibleMp4/best$mp4/best"
+        } else {
+            "best[height<=$cap]$compatibleMp4/" +
+                "best[height<=$cap]$mp4/" +
+                "best[height<=$cap]"
+        }
+    }
+
     private fun startStreamDownload(
         item: DownloadItem,
         folder: File,
@@ -280,6 +310,13 @@ class VantaDownloadService : Service() {
             .setOutputTemplate(template)
             .addOption("--no-playlist")
             .addOption("--restrict-filenames")
+            .addOption("--user-agent", currentAndroidUserAgent())
+            .addOption("--socket-timeout", "25")
+            .addOption("--retries", "8")
+            .addOption("--fragment-retries", "8")
+            .addOption("--extractor-retries", "3")
+            .addOption("--file-access-retries", "3")
+            .addOption("--retry-sleep", "linear=1::3")
             .addOption("-f", format)
 
         return YtDlp.executeAsync(
@@ -458,6 +495,35 @@ class VantaDownloadService : Service() {
         }
     }
 
+    private fun friendlyError(item: DownloadItem, message: String): String {
+        val host = runCatching { Uri.parse(item.url).host.orEmpty() }.getOrDefault("")
+        val lower = message.lowercase()
+        return when {
+            "unexpected response from webpage request" in lower && "tiktok.com" in host ->
+                "tiktok şu anda otomatik indirme isteğine yanıt vermedi. bağlantı herkese açık olsa bile site geçici kısıtlama uygulayabilir; biraz sonra tekrar dene."
+            "unexpected response from webpage request" in lower ->
+                "kaynak site indirme isteğine beklenmeyen yanıt verdi. bağlantıyı tarayıcıda açıp daha sonra tekrar dene."
+            "http error 429" in lower || "too many requests" in lower ->
+                "kaynak site çok fazla istek algıladı. bir süre bekleyip tekrar dene."
+            "http error 403" in lower || "403 forbidden" in lower ->
+                "kaynak site bu indirme isteğini reddetti. içerik herkese açık değilse indirilemeyebilir."
+            "sign in to confirm" in lower || "login required" in lower || "authentication required" in lower ->
+                "bu içerik giriş gerektiriyor veya herkese açık değil."
+            "private video" in lower || "this video is private" in lower ->
+                "bu video herkese açık değil."
+            "requested format is not available" in lower || "no video formats found" in lower ->
+                "bu bağlantıda seçilen kalite bulunamadı. daha düşük kaliteyle yeniden dene."
+            "unsupported url" in lower ->
+                "bu bağlantı indirme motoru tarafından desteklenmiyor."
+            "timed out" in lower || "timeout" in lower ->
+                "bağlantı zaman aşımına uğradı. internetini kontrol edip tekrar dene."
+            "unknownhostexception" in lower || "network is unreachable" in lower ->
+                "internet bağlantısı kurulamadı. ağını kontrol edip tekrar dene."
+            else -> message.lineSequence().firstOrNull()?.take(180)
+                ?: "indirme başarısız oldu. bağlantıyı ve kaynak erişimini kontrol et."
+        }
+    }
+
     private fun fail(item: DownloadItem, message: String) {
         DownloadStore.upsert(
             this,
@@ -465,7 +531,7 @@ class VantaDownloadService : Service() {
                 status = "error",
                 etaSeconds = 0,
                 detail = "indirme tamamlanamadı · tekrar deneyebilirsin",
-                error = message
+                error = friendlyError(item, message)
             )
         )
         updateNotification("indirme hatası", activeProgress)
