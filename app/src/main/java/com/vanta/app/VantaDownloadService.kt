@@ -584,3 +584,5 @@ class VantaDownloadService : Service() {
         super.onDestroy()
     }
 }
+
+// Rebuild trigger for VANTA 3.2 downloader updates.
