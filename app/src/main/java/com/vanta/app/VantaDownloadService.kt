@@ -584,3 +584,5 @@ class VantaDownloadService : Service() {
         super.onDestroy()
     }
 }
+
+// APK CI rebuild marker.
