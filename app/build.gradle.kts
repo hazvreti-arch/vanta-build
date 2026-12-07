@@ -60,9 +60,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Build the current upstream wrapper source so the embedded yt-dlp is not
-    // stuck at the stale July 2026 Maven AAR.
-    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0b")
+    // This Maven coordinate is substituted with the checked-out current upstream
+    // source build in settings.gradle.kts (yt-dlp 2026.11.23, certifi 2026.11.20).
+    implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
