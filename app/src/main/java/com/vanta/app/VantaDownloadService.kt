@@ -284,6 +284,11 @@ class VantaDownloadService : Service() {
             ?: "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 
+    private fun isTikTokUrl(url: String): Boolean {
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return host == "tiktok.com" || host.endsWith(".tiktok.com")
+    }
+
     private fun videoFormatFor(quality: String): String {
         val cap = quality.toIntOrNull()
         val compatibleMp4 = "[ext=mp4][vcodec^=avc1][acodec^=mp4a]"
@@ -311,13 +316,13 @@ class VantaDownloadService : Service() {
             .addOption("--no-playlist")
             .addOption("--restrict-filenames")
             .addOption("--user-agent", currentAndroidUserAgent())
-            .addOption("--socket-timeout", "30")
-            .addOption("--retries", "12")
-            .addOption("--fragment-retries", "12")
-            .addOption("--extractor-retries", "5")
-            .addOption("--file-access-retries", "5")
-            .addOption("--retry-sleep", "linear=1::3")
             .addOption("-f", format)
+
+        // The wrapper explicitly supports --add-header; unlike the retry flags
+        // in 3.2, it is translated by ytdlp_runner.py and reaches yt-dlp.
+        if (isTikTokUrl(item.url)) {
+            request.addOption("--add-header", "Referer:https://www.tiktok.com/")
+        }
 
         return YtDlp.executeAsync(
             request,
@@ -499,8 +504,10 @@ class VantaDownloadService : Service() {
         val host = runCatching { Uri.parse(item.url).host.orEmpty() }.getOrDefault("")
         val lower = message.lowercase()
         return when {
-            "unexpected response from webpage request" in lower && "tiktok.com" in host ->
-                "tiktok şu anda otomatik indirme isteğine yanıt vermedi. bağlantı herkese açık olsa bile site geçici kısıtlama uygulayabilir; biraz sonra tekrar dene."
+            "video not available, status code 0" in lower && isTikTokUrl(item.url) ->
+                "tiktok isteği reddedildi veya sınırlandı. bu hata 429 istek sınırıyla görülebiliyor. biraz bekleyip tekrar dene; user-agent değiştirmek tek başına tarayıcı TLS parmak izini taklit etmez. içerik kaydetmeye kapalıysa VANTA indiremez."
+            "unexpected response from webpage request" in lower && isTikTokUrl(item.url) ->
+                "tiktok indirme isteğine beklenmeyen yanıt verdi. biraz bekleyip tekrar dene; bu durum erişim sınırı veya istemci uyumsuzluğundan kaynaklanabilir."
             "unexpected response from webpage request" in lower ->
                 "kaynak site indirme isteğine beklenmeyen yanıt verdi. bağlantıyı tarayıcıda açıp daha sonra tekrar dene."
             "http error 429" in lower || "too many requests" in lower ->
