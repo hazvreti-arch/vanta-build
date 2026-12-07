@@ -52,6 +52,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Pin the current yt-dlp release in the checked-out library
+        run: |
+          grep -q 'install "yt-dlp==2026.11.23"' yt-dlp-android/library/build.gradle
+          sed -i 's/install "yt-dlp==2026.11.23"/install "yt-dlp==2026.12.06"/' yt-dlp-android/library/build.gradle
+          grep -q 'install "yt-dlp==2026.12.06"' yt-dlp-android/library/build.gradle
+
       - name: Assemble standalone debug APK
         run: gradle assembleDebug --stacktrace
 
