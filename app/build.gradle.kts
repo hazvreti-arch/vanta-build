@@ -12,8 +12,8 @@ android {
         applicationId = "com.vanta.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "3.2"
+        versionCode = 7
+        versionName = "3.3"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -60,8 +60,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Single-stream yt-dlp downloads. No native muxer is needed.
-    implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
+    // Build the current upstream wrapper source so the embedded yt-dlp is not
+    // stuck at the stale July 2026 Maven AAR.
+    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0bac5aada2c0f28411a412d21a907d23f61")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
