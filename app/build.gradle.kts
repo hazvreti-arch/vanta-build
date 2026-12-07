@@ -62,7 +62,7 @@ dependencies {
 
     // Build the current upstream wrapper source so the embedded yt-dlp is not
     // stuck at the stale July 2026 Maven AAR.
-    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0bac5aada2c0f28411a412d21a907d23f61")
+    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0b")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
