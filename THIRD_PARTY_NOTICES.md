@@ -33,7 +33,7 @@ https://developer.android.com/jetpack/androidx
 ## curl_cffi
 
 - Project: https://github.com/lexiforest/curl_cffi
-- Package: `curl_cffi==0.17.0`
+- Package: `curl_cffi==0.16.3`
 - License: MIT
 - License text: https://github.com/lexiforest/curl_cffi/blob/main/LICENSE
 
