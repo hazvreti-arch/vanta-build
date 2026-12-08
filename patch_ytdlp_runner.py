@@ -55,8 +55,7 @@ def patch_runner(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Public API"""
-    return_replacement = """            i += 2
+# Public API    return_replacement = """            i += 2
 
     # VANTA_RETRY_POLICY_2026_12
     # Conservative retries with exponential pauses. This reduces request bursts;
