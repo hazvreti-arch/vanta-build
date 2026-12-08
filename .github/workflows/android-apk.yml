@@ -7,6 +7,7 @@ on:
     paths:
       - 'app/**'
       - '*.gradle.kts'
+      - 'patch_ytdlp_runner.py'
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - '.github/workflows/android-apk.yml'
@@ -57,6 +58,11 @@ jobs:
           grep -q 'install "yt-dlp==2026.11.23"' yt-dlp-android/library/build.gradle
           sed -i 's/install "yt-dlp==2026.11.23"/install "yt-dlp==2026.12.06"/' yt-dlp-android/library/build.gradle
           grep -q 'install "yt-dlp==2026.12.06"' yt-dlp-android/library/build.gradle
+
+      - name: Patch supported retry options into yt-dlp Android bridge
+        run: |
+          python patch_ytdlp_runner.py yt-dlp-android/library/src/main/python/ytdlp_runner.py
+          python -m py_compile yt-dlp-android/library/src/main/python/ytdlp_runner.py
 
       - name: Assemble standalone debug APK
         run: gradle assembleDebug --stacktrace
