@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
-"""Patch the upstream yt-dlp Android bridge with typed retry and timeout options.
-
-VANTA keeps the upstream library as a pinned git submodule. This patch is applied
-only during the APK build so the local changes remain visible and reproducible.
-"""
+"""Apply VANTA's conservative retry policy to the pinned yt-dlp Android bridge."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-
 
 MARKER = "# VANTA_RETRY_POLICY_2026_12"
 
@@ -16,19 +11,20 @@ MARKER = "# VANTA_RETRY_POLICY_2026_12"
 def patch_runner(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
     if MARKER in source:
+        compile(source, str(path), "exec")
         print("VANTA retry policy already applied")
         return
 
     flag_anchor = "    '--user-agent':          ('_user_agent',          True),\n"
-    flag_replacement = flag_anchor + """    '--socket-timeout':       ('socket_timeout',        True),
-    '--retries':              ('retries',               True),
-    '--fragment-retries':     ('fragment_retries',      True),
-    '--extractor-retries':    ('extractor_retries',     True),
-    '--file-access-retries':  ('file_access_retries',   True),
+    flag_replacement = flag_anchor + """    '--socket-timeout':       ('socket_timeout',          True),
+    '--retries':              ('retries',                 True),
+    '--fragment-retries':     ('fragment_retries',        True),
+    '--extractor-retries':    ('extractor_retries',       True),
+    '--file-access-retries':  ('file_access_retries',     True),
     '--sleep-requests':       ('sleep_interval_requests', True),
 """
     if flag_anchor not in source:
-        raise SystemExit("Could not find yt-dlp bridge option-map anchor; upstream source changed.")
+        raise SystemExit("yt-dlp bridge option-map anchor changed; patch needs review")
     source = source.replace(flag_anchor, flag_replacement, 1)
 
     typed_anchor = """            elif key == '_user_agent':
@@ -47,19 +43,20 @@ def patch_runner(path: Path) -> None:
             elif key == '_audio_format':
 """
     if typed_anchor not in source:
-        raise SystemExit("Could not find yt-dlp bridge value-conversion anchor; upstream source changed.")
+        raise SystemExit("yt-dlp bridge value-conversion anchor changed; patch needs review")
     source = source.replace(typed_anchor, typed_replacement, 1)
 
-    return_anchor = """            i += 2
-    return opts
-
-
-# ---------------------------------------------------------------------------
-# Public API    return_replacement = """            i += 2
+    return_anchor = (
+        "            i += 2\n"
+        "    return opts\n"
+        "\n\n"
+        "# ---------------------------------------------------------------------------\n"
+        "# Public API"
+    )
+    return_replacement = """            i += 2
 
     # VANTA_RETRY_POLICY_2026_12
-    # Conservative retries with exponential pauses. This reduces request bursts;
-    # it does not attempt to defeat a site's access controls or rate limits.
+    # Conservative waits reduce bursts; they do not evade access controls.
     opts.setdefault('socket_timeout', 30.0)
     opts.setdefault('retries', 3)
     opts.setdefault('fragment_retries', 3)
@@ -78,11 +75,11 @@ def patch_runner(path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Public API"""
     if return_anchor not in source:
-        raise SystemExit("Could not find yt-dlp bridge return anchor; upstream source changed.")
+        raise SystemExit("yt-dlp bridge return anchor changed; patch needs review")
     source = source.replace(return_anchor, return_replacement, 1)
 
-    path.write_text(source, encoding="utf-8")
     compile(source, str(path), "exec")
+    path.write_text(source, encoding="utf-8")
     print(f"Patched {path}")
 
 
