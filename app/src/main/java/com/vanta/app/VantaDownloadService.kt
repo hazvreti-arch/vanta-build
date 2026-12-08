@@ -169,7 +169,17 @@ class VantaDownloadService : Service() {
                     ?: 1_000L
                 val waitSeconds = ((waitMs + 999L) / 1_000L).coerceAtLeast(1L)
                 updateNotification("kaynak bekleme süresi · ${waitSeconds} sn", activeProgress)
-                Thread.sleep(waitMs.coerceAtMost(30_000L))
+                try {
+                    Thread.sleep(waitMs.coerceAtMost(30_000L))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    synchronized(stateLock) { workerRunning = false }
+                    releaseWakeLock()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    serviceActive = false
+                    stopSelfResult(startId)
+                    return
+                }
                 continue
             }
 
@@ -617,7 +627,6 @@ class VantaDownloadService : Service() {
     }
 
     private fun friendlyError(item: DownloadItem, message: String): String {
-        val host = runCatching { Uri.parse(item.url).host.orEmpty() }.getOrDefault("")
         val lower = message.lowercase()
         return when {
             "http error 429" in lower || "status code 429" in lower ||
