@@ -29,3 +29,14 @@ project link above.
 AndroidX and Jetpack Compose dependencies are distributed under their
 respective Android Open Source Project licenses. See:
 https://developer.android.com/jetpack/androidx
+
+## curl_cffi
+
+- Project: https://github.com/lexiforest/curl_cffi
+- Package: `curl_cffi==0.16.3`
+- License: MIT
+- License text: https://github.com/lexiforest/curl_cffi/blob/main/LICENSE
+
+The Android ARM64 wheel includes the curl-impersonate transport libraries and
+their upstream notices. See the wheel metadata and bundled license files for
+the complete third-party component notices.

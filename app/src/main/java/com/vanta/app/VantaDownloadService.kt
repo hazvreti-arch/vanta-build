@@ -433,7 +433,9 @@ class VantaDownloadService : Service() {
                     "rate limit" in lower ||
                     "status code" in lower ||
                     "extracting url" in lower ||
-                    "retry" in lower
+                    "retry" in lower ||
+                    "impersonate" in lower ||
+                    "curl_cffi" in lower
                 if (!relevant) return
                 val safeLine = message
                     .replace(Regex("https?://[^\\s]+"), "[bağlantı]")

@@ -58,14 +58,53 @@ jobs:
           grep -q 'install "yt-dlp==2026.11.23"' yt-dlp-android/library/build.gradle
           sed -i 's/install "yt-dlp==2026.11.23"/install "yt-dlp==2026.12.06"/' yt-dlp-android/library/build.gradle
           grep -q 'install "yt-dlp==2026.12.06"' yt-dlp-android/library/build.gradle
+          sed -i '/install "certifi==2026.11.20"/a\                options("--find-links", "https://pypi.flet.dev/curl-cffi/")\n                options("--find-links", "https://pypi.flet.dev/cffi/")\n                options("--find-links", "https://pypi.flet.dev/flet-libcpp-shared/")\n                install "flet-libcpp-shared==27.3.13750724"\n                install "cffi==2.1.1"\n                install "curl_cffi==0.16.3"' yt-dlp-android/library/build.gradle
+          grep -q 'install "flet-libcpp-shared==27.3.13750724"' yt-dlp-android/library/build.gradle
+          grep -q 'install "cffi==2.1.1"' yt-dlp-android/library/build.gradle
+          grep -q 'install "curl_cffi==0.16.3"' yt-dlp-android/library/build.gradle
+          sed -i "s/abiFilters 'arm64-v8a', 'x86_64'/abiFilters 'arm64-v8a'/" yt-dlp-android/library/build.gradle
+          grep -q "abiFilters 'arm64-v8a'" yt-dlp-android/library/build.gradle
+          ! grep -q "abiFilters 'arm64-v8a', 'x86_64'" yt-dlp-android/library/build.gradle
+
+      - name: Enable curl-cffi browser transport for Android ARM64
+        run: |
+          grep -q 'curl_cffi==0.16.3' yt-dlp-android/library/build.gradle
+          grep -q 'cffi==2.1.1' yt-dlp-android/library/build.gradle
+          grep -q 'flet-libcpp-shared==27.3.13750724' yt-dlp-android/library/build.gradle
+          grep -q "abiFilters 'arm64-v8a'" yt-dlp-android/library/build.gradle
 
       - name: Patch supported retry options into yt-dlp Android bridge
         run: |
           python patch_ytdlp_runner.py yt-dlp-android/library/src/main/python/ytdlp_runner.py
           python -m py_compile yt-dlp-android/library/src/main/python/ytdlp_runner.py
 
+      - name: Package the native C++ runtime required by curl-cffi
+        run: |
+          mkdir -p /tmp/vanta-wheel app/src/main/jniLibs/arm64-v8a
+          python -m pip download --no-deps --only-binary=:all: --dest /tmp/vanta-wheel \
+            --index-url https://pypi.flet.dev \
+            --platform android_24_arm64_v8a --python-version 313 \
+            --implementation py --abi none \
+            "flet-libcpp-shared==27.3.13750724"
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          wheels = list(Path("/tmp/vanta-wheel").glob("*.whl"))
+          if len(wheels) != 1:
+              raise SystemExit(f"Expected one flet-libcpp-shared wheel, got {wheels}")
+          with ZipFile(wheels[0]) as archive:
+              matches = [name for name in archive.namelist() if name.endswith("opt/lib/libc++_shared.so")]
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected libc++_shared.so in wheel, got {matches}")
+              Path("app/src/main/jniLibs/arm64-v8a/libc++_shared.so").write_bytes(archive.read(matches[0]))
+          PY
+
       - name: Assemble standalone debug APK
         run: gradle assembleDebug --stacktrace
+
+      - name: Verify curl-cffi native runtime is in the APK
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q 'lib/arm64-v8a/libc++_shared.so'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

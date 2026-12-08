@@ -1,8 +1,15 @@
-# VANTA Android 3.1
+# VANTA Android 3.6
 
 VANTA is a native Android media downloader. The interface is built with Jetpack Compose; extraction, queue state, single-stream extraction and file saving run on the phone.
 
 **No VANTA Flask/Render backend and no WebView.** The app does not send media URLs or download tasks to a VANTA server.
+
+## What's new in 3.6
+
+- Adds curl_cffi 0.16.3 Android ARM64 wheel so yt-dlp can use its supported browser transport for extractors which request impersonation
+- Updates embedded yt-dlp to 2026.12.06
+- Keeps conservative retry and per-host cooldown handling
+- Keeps the existing Compose interface unchanged
 
 ## What's new in 3.1
 
@@ -28,7 +35,7 @@ VANTA is a native Android media downloader. The interface is built with Jetpack 
 
 The app needs internet access to retrieve media from the original source. Android can still stop processes in exceptional cases, and a user force-stop prevents automatic service restarts until the app is opened again. VANTA stores queue state and keeps partial files so it can attempt to continue the same task after reopening.
 
-The free yt-dlp Android wrapper uses standard HTTP and does not include browser TLS-fingerprint impersonation. Some source sites may reject that connection method or change their extraction formats; no downloader can guarantee every URL. Video mode now chooses a single format which already contains both audio and video, avoiding a local FFmpeg merge. This is more stable and reduces native memory use, but some sites (including YouTube in many cases) may expose a lower maximum resolution for a combined single-file format than for separate video/audio streams. Audio-only mode saves the best audio stream in the source format.
+VANTA 3.6 bundles yt-dlp 2026.12.06 with curl_cffi 0.16.3 for Android ARM64. This enables yt-dlp's supported browser-impersonation transport when an extractor requests it. It does not bypass IP blocks, login walls, private content, or platform rate limits, and no downloader can guarantee every URL. The x86_64 emulator ABI is not included in this build because the published Android curl_cffi wheel is ARM64-only. Video mode now chooses a single format which already contains both audio and video, avoiding a local FFmpeg merge. This is more stable and reduces native memory use, but some sites (including YouTube in many cases) may expose a lower maximum resolution for a combined single-file format than for separate video/audio streams. Audio-only mode saves the best audio stream in the source format.
 
 The download service records its last stage in the local queue so an interrupted task can show where it stopped.
 
