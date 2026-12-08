@@ -78,8 +78,33 @@ jobs:
           python patch_ytdlp_runner.py yt-dlp-android/library/src/main/python/ytdlp_runner.py
           python -m py_compile yt-dlp-android/library/src/main/python/ytdlp_runner.py
 
+      - name: Package the native C++ runtime required by curl-cffi
+        run: |
+          mkdir -p /tmp/vanta-wheel app/src/main/jniLibs/arm64-v8a
+          python -m pip download --no-deps --only-binary=:all: --dest /tmp/vanta-wheel \
+            --index-url https://pypi.flet.dev \
+            --platform android_24_arm64_v8a --python-version 313 \
+            --implementation py --abi none \
+            "flet-libcpp-shared==27.3.13750724"
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          wheels = list(Path("/tmp/vanta-wheel").glob("*.whl"))
+          if len(wheels) != 1:
+              raise SystemExit(f"Expected one flet-libcpp-shared wheel, got {wheels}")
+          with ZipFile(wheels[0]) as archive:
+              matches = [name for name in archive.namelist() if name.endswith("opt/lib/libc++_shared.so")]
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected libc++_shared.so in wheel, got {matches}")
+              Path("app/src/main/jniLibs/arm64-v8a/libc++_shared.so").write_bytes(archive.read(matches[0]))
+          PY
+
       - name: Assemble standalone debug APK
         run: gradle assembleDebug --stacktrace
+
+      - name: Verify curl-cffi native runtime is in the APK
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q 'lib/arm64-v8a/libc++_shared.so'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
