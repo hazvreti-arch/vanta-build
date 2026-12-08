@@ -16,9 +16,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
-import android.webkit.WebSettings
 import androidx.core.app.NotificationCompat
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
+import dev.ffmpegkit_maintained.ytdlp.LogCallback
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
 import dev.ffmpegkit_maintained.ytdlp.YtDlpResponse
@@ -57,6 +57,17 @@ class VantaDownloadService : Service() {
     private var lastProgressPublishAt = 0L
     private var lastNotificationAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
+    private val cooldownLock = Any()
+    private val hostCooldownUntil = mutableMapOf<String, Long>()
+
+    private data class StreamExecution(
+        val future: Future<YtDlpResponse>,
+        val diagnostics: MutableList<String>
+    ) {
+        fun diagnosticSummary(): String = synchronized(diagnostics) {
+            diagnostics.takeLast(12).joinToString("\n")
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -144,9 +155,23 @@ class VantaDownloadService : Service() {
 
     private fun processQueue(startId: Int) {
         while (true) {
-            val next = DownloadStore.items.value
+            val queued = DownloadStore.items.value
                 .filter { it.status == "queued" }
-                .minByOrNull { it.createdAt }
+                .sortedBy { it.createdAt }
+            val next = queued.firstOrNull { cooldownRemainingMs(it.url) == 0L }
+
+            if (next == null && queued.isNotEmpty()) {
+                val waitMs = queued
+                    .map { cooldownRemainingMs(it.url) }
+                    .filter { it > 0L }
+                    .minOrNull()
+                    ?.coerceAtLeast(1_000L)
+                    ?: 1_000L
+                val waitSeconds = ((waitMs + 999L) / 1_000L).coerceAtLeast(1L)
+                updateNotification("kaynak bekleme süresi · ${waitSeconds} sn", activeProgress)
+                Thread.sleep(waitMs.coerceAtMost(30_000L))
+                continue
+            }
 
             if (next == null) {
                 synchronized(stateLock) { workerRunning = false }
@@ -159,6 +184,61 @@ class VantaDownloadService : Service() {
 
             runDownload(next)
         }
+    }
+
+    private fun cooldownKey(url: String): String {
+        if (isTikTokUrl(url)) return "tiktok.com"
+        return runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+    }
+
+    private fun cooldownRemainingMs(url: String): Long {
+        val key = cooldownKey(url)
+        if (key.isBlank()) return 0L
+        return synchronized(cooldownLock) {
+            val until = hostCooldownUntil[key] ?: return@synchronized 0L
+            val remaining = until - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) {
+                hostCooldownUntil.remove(key)
+                0L
+            } else remaining
+        }
+    }
+
+    private fun retryAfterMillis(message: String): Long? {
+        val value = Regex("(?i)retry-after\\s*:\\s*([^\\r\\n]+)")
+            .find(message)?.groupValues?.get(1)?.trim()
+            ?: return null
+        value.toLongOrNull()?.let { seconds ->
+            return seconds.coerceIn(1L, 900L) * 1_000L
+        }
+        val absoluteTime = runCatching {
+            java.time.ZonedDateTime.parse(
+                value,
+                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+            ).toInstant().toEpochMilli()
+        }.getOrNull() ?: return null
+        return (absoluteTime - System.currentTimeMillis()).coerceIn(1_000L, 900_000L)
+    }
+
+    private fun applyRateLimitCooldown(item: DownloadItem, message: String) {
+        val lower = message.lowercase()
+        val explicit429 = "http error 429" in lower ||
+            "status code 429" in lower ||
+            "too many requests" in lower ||
+            "rate limit" in lower
+        val ambiguousTikTokResponse = isTikTokUrl(item.url) &&
+            "video not available, status code 0" in lower
+        if (!explicit429 && !ambiguousTikTokResponse) return
+
+        val waitMs = (retryAfterMillis(message) ?: if (explicit429) 120_000L else 45_000L)
+            .coerceIn(15_000L, 900_000L)
+        val key = cooldownKey(item.url)
+        if (key.isBlank()) return
+        synchronized(cooldownLock) {
+            val until = SystemClock.elapsedRealtime() + waitMs
+            hostCooldownUntil[key] = maxOf(hostCooldownUntil[key] ?: 0L, until)
+        }
+        Log.w("VANTA_RATE_LIMIT", "host=$key cooldownMs=$waitMs explicit429=$explicit429")
     }
 
     private fun runDownload(item: DownloadItem) {
@@ -181,6 +261,7 @@ class VantaDownloadService : Service() {
             )
         )
         updateNotification("kaynak hazırlanıyor", activeProgress)
+        var streamExecution: StreamExecution? = null
 
         val folder = File(
             getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir,
@@ -211,7 +292,7 @@ class VantaDownloadService : Service() {
             )
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=single_stream_start mode=${item.mode} format=$format")
 
-            val future = startStreamDownload(
+            val stream = startStreamDownload(
                 item = item,
                 folder = folder,
                 filePrefix = filePrefix,
@@ -219,7 +300,8 @@ class VantaDownloadService : Service() {
                 streamKey = if (item.mode == "audio") "audio" else "video",
                 progressWeight = 0.97f
             )
-            val finalFile = awaitStream(future, folder, filePrefix)
+            streamExecution = stream
+            val finalFile = awaitStream(stream, folder, filePrefix)
             updateTask(item, 97f, "tek akış indirildi, dosya kaydediliyor", 0)
             Log.i(
                 "VANTA_PIPELINE",
@@ -260,11 +342,18 @@ class VantaDownloadService : Service() {
             val cause = if (e is ExecutionException) e.cause ?: e else e
             Log.e("VANTA_DOWNLOAD", "Download failed for task ${item.id}", cause)
             val current = DownloadStore.items.value.firstOrNull { it.id == item.id } ?: item
-            fail(
-                current,
-                cause.message?.lineSequence()?.firstOrNull()?.take(240)
-                    ?: "indirme başarısız oldu. bağlantıyı ve kaynak erişimini kontrol et."
-            )
+            val diagnostics = streamExecution?.diagnosticSummary().orEmpty()
+            val rawMessage = listOfNotNull(
+                cause.message?.takeIf { it.isNotBlank() },
+                diagnostics.takeIf { it.isNotBlank() }
+            ).joinToString("\n").ifBlank {
+                "indirme başarısız oldu. bağlantıyı ve kaynak erişimini kontrol et."
+            }
+            val safeMessage = rawMessage
+                .replace(Regex("https?://[^\\s]+"), "[bağlantı]")
+                .take(1_600)
+            applyRateLimitCooldown(current, safeMessage)
+            fail(current, safeMessage)
             // Keep partial files so retrying the same task can continue them.
         }
     }
@@ -275,13 +364,6 @@ class VantaDownloadService : Service() {
             YtDlp.init(applicationContext)
             ytDlpInitialized = true
         }
-    }
-
-    private fun currentAndroidUserAgent(): String {
-        return runCatching {
-            WebSettings.getDefaultUserAgent(applicationContext)
-        }.getOrNull()?.takeIf { it.startsWith("Mozilla/5.0") }
-            ?: "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 
     private fun isTikTokUrl(url: String): Boolean {
@@ -309,23 +391,53 @@ class VantaDownloadService : Service() {
         format: String,
         streamKey: String,
         progressWeight: Float
-    ): Future<YtDlpResponse> {
+    ): StreamExecution {
         val template = File(folder, "${filePrefix}%(title).120B.%(ext)s").absolutePath
         val request = YtDlpRequest(item.url)
             .setOutputTemplate(template)
             .addOption("--no-playlist")
             .addOption("--restrict-filenames")
-            .addOption("--user-agent", currentAndroidUserAgent())
             .addOption("-f", format)
+            .addOption("--socket-timeout", "30")
+            .addOption("--retries", "3")
+            .addOption("--fragment-retries", "3")
+            .addOption("--extractor-retries", if (isTikTokUrl(item.url)) "1" else "2")
+            .addOption("--file-access-retries", "3")
+            .addOption("--sleep-requests", if (isTikTokUrl(item.url)) "1.25" else "0.75")
 
-        // The wrapper explicitly supports --add-header; unlike the retry flags
-        // in 3.2, it is translated by ytdlp_runner.py and reaches yt-dlp.
+        // yt-dlp's TikTokVMIE already resolves vm.tiktok.com and vt.tiktok.com.
+        // Avoid making an extra preflight request that could trigger the rate limit.
+        // Referer is a supported yt-dlp option; do not spoof a browser User-Agent.
         if (isTikTokUrl(item.url)) {
             request.addOption("--add-header", "Referer:https://www.tiktok.com/")
         }
 
-        return YtDlp.executeAsync(
+        val diagnostics = mutableListOf<String>()
+        val logCallback = object : LogCallback {
+            override fun onLog(level: String, message: String) {
+                val lower = message.lowercase()
+                val relevant = level.equals("ERROR", true) ||
+                    level.equals("WARNING", true) ||
+                    "429" in lower ||
+                    "too many requests" in lower ||
+                    "rate limit" in lower ||
+                    "status code" in lower ||
+                    "extracting url" in lower ||
+                    "retry" in lower
+                if (!relevant) return
+                val safeLine = message
+                    .replace(Regex("https?://[^\\s]+"), "[bağlantı]")
+                    .take(320)
+                synchronized(diagnostics) {
+                    if (diagnostics.size >= 16) diagnostics.removeAt(0)
+                    diagnostics.add("$level: $safeLine")
+                }
+            }
+        }
+
+        val future = YtDlp.executeDebug(
             request,
+            logCallback,
             object : DownloadProgressCallback {
                 override fun onProgressUpdate(
                     value: Float,
@@ -343,6 +455,7 @@ class VantaDownloadService : Service() {
                 }
             }
         )
+        return StreamExecution(future, diagnostics)
     }
 
     private fun reportStreamProgress(
@@ -388,14 +501,17 @@ class VantaDownloadService : Service() {
     }
 
     private fun awaitStream(
-        future: Future<YtDlpResponse>,
+        execution: StreamExecution,
         folder: File,
         filePrefix: String
     ): File {
-        val response = future.get()
+        val response = execution.future.get()
         if (!response.isSuccess) {
+            val details = response.errorOutput.ifBlank {
+                execution.diagnosticSummary()
+            }
             throw IllegalStateException(
-                response.errorOutput.ifBlank {
+                details.ifBlank {
                     "kaynak indirmeyi tamamlayamadı (kod ${response.exitCode})."
                 }
             )
@@ -504,10 +620,13 @@ class VantaDownloadService : Service() {
         val host = runCatching { Uri.parse(item.url).host.orEmpty() }.getOrDefault("")
         val lower = message.lowercase()
         return when {
+            "http error 429" in lower || "status code 429" in lower ||
+                "too many requests" in lower || "rate limit" in lower ->
+                "kaynak site 429 istek sınırı uyguladı. varsa sunucunun Retry-After süresine uyuldu ve aynı alan adındaki kuyruk bekletildi. daha sonra yeniden dene."
             "video not available, status code 0" in lower && isTikTokUrl(item.url) ->
-                "tiktok isteği reddedildi veya sınırlandı. bu hata 429 istek sınırıyla görülebiliyor. biraz bekleyip tekrar dene; user-agent değiştirmek tek başına tarayıcı TLS parmak izini taklit etmez. içerik kaydetmeye kapalıysa VANTA indiremez."
+                "tiktok geçerli bir video yanıtı döndürmedi. bu mesaj tek başına 429 kanıtı değildir; geçici erişim sınırı, kaldırılmış video veya oturum gereksinimi olabilir. VANTA aynı kaynağa istekleri üst üste bindirmeyecek."
             "unexpected response from webpage request" in lower && isTikTokUrl(item.url) ->
-                "tiktok indirme isteğine beklenmeyen yanıt verdi. biraz bekleyip tekrar dene; bu durum erişim sınırı veya istemci uyumsuzluğundan kaynaklanabilir."
+                "tiktok indirme isteğine beklenmeyen yanıt verdi. biraz bekleyip tekrar dene; içerik herkese açık ve indirilebilir olmayabilir."
             "unexpected response from webpage request" in lower ->
                 "kaynak site indirme isteğine beklenmeyen yanıt verdi. bağlantıyı tarayıcıda açıp daha sonra tekrar dene."
             "http error 429" in lower || "too many requests" in lower ->
