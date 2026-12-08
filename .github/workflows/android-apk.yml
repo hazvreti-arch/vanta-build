@@ -59,7 +59,8 @@ jobs:
           sed -i 's/install "yt-dlp==2026.11.23"/install "yt-dlp==2026.12.06"/' yt-dlp-android/library/build.gradle
           grep -q 'install "yt-dlp==2026.12.06"' yt-dlp-android/library/build.gradle
           sed -i '/install "certifi==2026.11.20"/a\                options("--find-links", "https://pypi.flet.dev/curl-cffi/")\n                options("--find-links", "https://pypi.flet.dev/cffi/")\n                options("--find-links", "https://pypi.flet.dev/flet-libcpp-shared/")\n                install "flet-libcpp-shared==27.3.13750724"\n                install "cffi==2.1.1"\n                install "curl_cffi==0.16.3"' yt-dlp-android/library/build.gradle
-          grep -q 'install "flet-libcpp-shared==27.3.13750724"' yt-dlp-android/library/build.gradle\n          grep -q 'install "cffi==2.1.1"' yt-dlp-android/library/build.gradle
+          grep -q 'install "flet-libcpp-shared==27.3.13750724"' yt-dlp-android/library/build.gradle
+          grep -q 'install "cffi==2.1.1"' yt-dlp-android/library/build.gradle
           grep -q 'install "curl_cffi==0.16.3"' yt-dlp-android/library/build.gradle
           sed -i "s/abiFilters 'arm64-v8a', 'x86_64'/abiFilters 'arm64-v8a'/" yt-dlp-android/library/build.gradle
           grep -q "abiFilters 'arm64-v8a'" yt-dlp-android/library/build.gradle
@@ -68,7 +69,8 @@ jobs:
       - name: Enable curl-cffi browser transport for Android ARM64
         run: |
           grep -q 'curl_cffi==0.16.3' yt-dlp-android/library/build.gradle
-          grep -q 'cffi==2.1.1' yt-dlp-android/library/build.gradle\n          grep -q 'flet-libcpp-shared==27.3.13750724' yt-dlp-android/library/build.gradle
+          grep -q 'cffi==2.1.1' yt-dlp-android/library/build.gradle
+          grep -q 'flet-libcpp-shared==27.3.13750724' yt-dlp-android/library/build.gradle
           grep -q "abiFilters 'arm64-v8a'" yt-dlp-android/library/build.gradle
 
       - name: Patch supported retry options into yt-dlp Android bridge
