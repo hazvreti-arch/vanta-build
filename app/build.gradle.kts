@@ -12,8 +12,8 @@ android {
         applicationId = "com.vanta.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10
-        versionName = "3.6"
+        versionCode = 11
+        versionName = "3.6.1"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -61,7 +61,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // This Maven coordinate is substituted with the checked-out current upstream
-    // source build in settings.gradle.kts (yt-dlp 2026.12.06, curl_cffi 0.17.0).
+    // source build in settings.gradle.kts (yt-dlp 2026.12.06, curl_cffi 0.16.3, cffi 2.1.1).
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
