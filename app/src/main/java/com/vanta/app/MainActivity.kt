@@ -1235,7 +1235,7 @@ private fun QualitySelector(quality: String, onQualityChange: (String) -> Unit) 
         ) {
             Text("görüntü kalitesi", color = Vanta.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                if (quality == "best") "kaynağın sunduğu en iyi" else "${quality}p ve altı",
+                if (quality == "best") "telefon uyumlu · max 1080p" else "${quality}p ve altı · yüksek bitrate",
                 color = Vanta.Muted,
                 fontSize = 13.sp
             )
@@ -1709,7 +1709,7 @@ private fun DownloadCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MetaTag(if (isAudio) "ses" else "video")
                     if (!isAudio) {
-                        MetaTag(if (item.quality == "best") "en iyi" else "${item.quality}p")
+                        MetaTag(if (item.quality == "best") "en iyi · 1080p" else "${item.quality}p")
                     }
                     if (!compact && item.sizeBytes > 0L) {
                         MetaTag(formatBytes(item.sizeBytes))

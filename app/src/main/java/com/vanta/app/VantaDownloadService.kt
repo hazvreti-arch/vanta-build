@@ -382,16 +382,12 @@ class VantaDownloadService : Service() {
     }
 
     private fun videoFormatFor(quality: String): String {
-        val cap = quality.toIntOrNull()
-        val compatibleMp4 = "[ext=mp4][vcodec^=avc1][acodec^=mp4a]"
-        val mp4 = "[ext=mp4]"
-        return if (cap == null) {
-            "best$compatibleMp4/best$mp4/best"
-        } else {
-            "best[height<=$cap]$compatibleMp4/" +
-                "best[height<=$cap]$mp4/" +
-                "best[height<=$cap]"
-        }
+        // "best" is intentionally capped at 1080p for smooth, broadly compatible
+        // playback on phones. Explicit quality choices keep their own upper limit.
+        val cap = quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
+        // Pick the best single-file A/V stream at or below the cap. Format sorting
+        // below prefers H.264 and then the highest available video bitrate.
+        return "best[height<=$cap]"
     }
 
     private fun startStreamDownload(
@@ -420,6 +416,15 @@ class VantaDownloadService : Service() {
         // Referer is a supported yt-dlp option; do not spoof a browser User-Agent.
         if (isTikTokUrl(item.url)) {
             request.addOption("--add-header", "Referer:https://www.tiktok.com/")
+        }
+
+        if (item.mode != "audio") {
+            val qualityCap = item.quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
+            // Prefer the requested resolution cap, H.264 for device compatibility,
+            // and then higher video bitrate so a low-bitrate 1080p rendition is not
+            // chosen ahead of a better rendition at the same resolution.
+            request.addOption("--format-sort", "res:$qualityCap,vcodec:h264,vbr,fps,ext:mp4,br")
+            request.addOption("--format-sort-force")
         }
 
         val diagnostics = mutableListOf<String>()
