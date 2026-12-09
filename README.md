@@ -21,7 +21,7 @@ VANTA is a native Android media downloader. The interface is built with Jetpack 
 - Separates lightweight navigation summary state from per-screen download state
 - Keeps a last-known-good history backup and restores it if the main JSON becomes unreadable
 - Fixes save-stage progress so it advances from 97% through the file copy
-- Uses versionCode 17 and publishes `VANTA-3.8.2-Android-APK`
+- Uses versionCode 16 and publishes `VANTA-3.8.1-Android-APK`
 
 ## What's new in 3.8.0
 
@@ -92,7 +92,7 @@ Use the app only for media you own or have permission to download, and follow th
 1. Open the **Actions** tab in this repository.
 2. Select **Build VANTA 3.8.2 Android APK**.
 3. Open the newest successful run.
-4. Download the `VANTA-3.8.1-Android-APK` artifact.
+4. Download the `VANTA-3.8.2-Android-APK` artifact.
 5. Extract the ZIP and install `app-debug.apk`.
 
 The workflow creates a debug-signed APK for device testing, not a Play Store release. Package ID `com.vanta.app.v3` keeps it separate from the earlier test packages.
