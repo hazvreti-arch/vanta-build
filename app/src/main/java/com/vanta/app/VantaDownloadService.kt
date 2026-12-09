@@ -356,7 +356,9 @@ class VantaDownloadService : Service() {
             val format = if (item.mode == "audio") {
                 "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best"
             } else {
-                videoFormatFor(item.quality)
+                // Let yt-dlp's documented res sort apply the cap symmetrically
+                // to portrait and landscape formats.
+                "best"
             }
             updateTask(
                 item,
@@ -445,15 +447,6 @@ class VantaDownloadService : Service() {
         return host == "tiktok.com" || host.endsWith(".tiktok.com")
     }
 
-    private fun videoFormatFor(quality: String): String {
-        // "best" is intentionally capped at 1080p for smooth, broadly compatible
-        // playback on phones. Explicit quality choices keep their own upper limit.
-        val cap = quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
-        // Handle both landscape (height) and portrait (width) dimensions. Format sorting
-        // below prefers H.264 and then the highest available video bitrate.
-        return "best[height<=$cap]/best[width<=$cap]"
-    }
-
     private fun startStreamDownload(
         item: DownloadItem,
         folder: File,
@@ -486,7 +479,7 @@ class VantaDownloadService : Service() {
             val qualityCap = item.quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
             // "res" uses the smaller dimension, so the sort works for portrait and
             // landscape video. Prefer a phone-friendly codec, then higher bitrate.
-            request.addOption("--format-sort", "res:$qualityCap,vcodec:h264,br,fps")
+            request.addOption("--format-sort", "vcodec:h264,res:$qualityCap,br,fps")
             request.addOption("--format-sort-force")
         }
 
@@ -556,9 +549,8 @@ class VantaDownloadService : Service() {
             lastProgress = monotonic
 
             val now = SystemClock.elapsedRealtime()
-            val shouldPublish = clean >= 99.9f ||
-                (now - lastProgressPublishAt >= 1_000L &&
-                    monotonic - lastStoredProgress >= 0.5f)
+            val shouldPublish = now - lastProgressPublishAt >= 1_000L &&
+                (clean >= 99.9f || monotonic - lastStoredProgress >= 0.5f)
 
             if (!shouldPublish) {
                 null

@@ -207,6 +207,14 @@ private enum class DownloadFilter(val label: String) {
 
 private data class StatusStyle(val color: Color, val label: String, val icon: ImageVector)
 
+private data class HomeSummary(
+    val activeCount: Int,
+    val completedCount: Int,
+    val totalBytes: Long,
+    val spotlight: DownloadItem?,
+    val recent: List<DownloadItem>
+)
+
 private fun statusStyle(status: String): StatusStyle = when (status) {
     "done" -> StatusStyle(Vanta.Green, "tamamlandı", Icons.Rounded.CheckCircle)
     "error" -> StatusStyle(Vanta.Red, "hata", Icons.Rounded.ErrorOutline)
@@ -823,11 +831,23 @@ private fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
 
-    val activeCount = items.count { it.status == "queued" || it.status == "running" }
-    val completedCount = items.count { it.status == "done" }
-    val totalBytes = items.filter { it.status == "done" }.sumOf { it.sizeBytes }
-    val spotlight = items.firstOrNull { it.status == "running" }
-    val recent = items.filter { it.id != spotlight?.id }.take(3)
+    val homeSummary = remember(items) {
+        val spotlight = items.firstOrNull { it.status == "running" }
+        HomeSummary(
+            activeCount = items.count { it.status == "queued" || it.status == "running" },
+            completedCount = items.count { it.status == "done" },
+            totalBytes = items.asSequence()
+                .filter { it.status == "done" }
+                .sumOf { it.sizeBytes },
+            spotlight = spotlight,
+            recent = items.filterNot { it.id == spotlight?.id }.take(3)
+        )
+    }
+    val activeCount = homeSummary.activeCount
+    val completedCount = homeSummary.completedCount
+    val totalBytes = homeSummary.totalBytes
+    val spotlight = homeSummary.spotlight
+    val recent = homeSummary.recent
 
     val submit: () -> Unit = {
         if (url.isNotBlank()) {
@@ -912,7 +932,7 @@ private fun HomeScreen(
         }
 
         Text(
-            "VANTA 3.8.1 · dosyaların cihazında kalır",
+            "VANTA 3.8.2 · dosyaların cihazında kalır",
             color = Vanta.Muted.copy(alpha = 0.7f),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
@@ -1233,7 +1253,7 @@ private fun QualitySelector(quality: String, onQualityChange: (String) -> Unit) 
         ) {
             Text("görüntü kalitesi", color = Vanta.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                if (quality == "best") "telefon uyumlu · max 1080p" else "${quality}p ve altı · yüksek bitrate",
+                if (quality == "best") "max 1080p · h.264 öncelikli" else "${quality}p ve altı · h.264 öncelikli",
                 color = Vanta.Muted,
                 fontSize = 13.sp
             )
@@ -1493,6 +1513,11 @@ private fun DownloadsScreen(
     val downloads by DownloadStore.items.collectAsStateWithLifecycle()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val filtered = remember(downloads, filter) { downloads.filter { filter.matches(it.status) } }
+    val filterCounts = remember(downloads) {
+        DownloadFilter.values().associateWith { option ->
+            downloads.count { option.matches(it.status) }
+        }
+    }
     val canClear = downloads.any { it.status == "done" }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -1530,7 +1555,7 @@ private fun DownloadsScreen(
                     DownloadFilter.values().forEach { option ->
                         FilterPill(
                             label = option.label,
-                            count = downloads.count { option.matches(it.status) },
+                            count = filterCounts[option] ?: 0,
                             selected = option == filter
                         ) { onFilterChange(option) }
                     }
@@ -1919,7 +1944,7 @@ private fun SettingsScreen(itemCount: Int, bottomSpace: Dp) {
                 icon = Icons.Rounded.AutoAwesome,
                 tint = Vanta.AccentSoft,
                 title = "arayüz",
-                value = "VANTA 3.8.1 · tek akış indirme",
+                value = "VANTA 3.8.2 · tek akış indirme",
                 showDivider = false
             )
         }

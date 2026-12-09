@@ -8,8 +8,9 @@ import types
 from pathlib import Path
 
 runner_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-if runner_path is None or not runner_path.is_file():
-    raise SystemExit("usage: test_ytdlp_bridge_patch.py PATH_TO_ytdlp_runner.py")
+service_path = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+if runner_path is None or not runner_path.is_file() or service_path is None or not service_path.is_file():
+    raise SystemExit("usage: test_ytdlp_bridge_patch.py PATH_TO_ytdlp_runner.py PATH_TO_VantaDownloadService.kt")
 
 # The bridge only needs yt_dlp at import time. The actual library is built for
 # Android in this workflow, so use a stub for this host-side parser test.
@@ -21,16 +22,20 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 options = runner._cli_to_opts([
-    "-f", "best[height<=1080]/best[width<=1080]",
-    "--format-sort", "res:1080,vcodec:h264,br,fps",
+    "-f", "best",
+    "--format-sort", "vcodec:h264,res:1080,br,fps",
     "--format-sort-force",
     "--retries", "3",
     "--socket-timeout", "30",
 ])
 
-expected_sort = ["res:1080", "vcodec:h264", "br", "fps"]
+expected_sort = ["vcodec:h264", "res:1080", "br", "fps"]
 assert options.get("format_sort") == expected_sort, options.get("format_sort")
 assert options.get("format_sort_force") is True
 assert options.get("retries") == 3 and isinstance(options.get("retries"), int)
 assert options.get("socket_timeout") == 30.0 and isinstance(options.get("socket_timeout"), float)
-print("VANTA yt-dlp bridge options passed")
+service_source = service_path.read_text(encoding="utf-8")
+assert 'return "best[height<=' not in service_source
+assert '"best"' in service_source
+assert 'request.addOption("--format-sort", "vcodec:h264,res:$qualityCap,br,fps")' in service_source
+print("VANTA yt-dlp bridge options and portrait-safe quality policy passed")
