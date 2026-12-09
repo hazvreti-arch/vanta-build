@@ -1,4 +1,4 @@
-name: Build VANTA 3.7.2 Android APK
+name: Build VANTA 3.8.0 Android APK
 
 on:
   workflow_dispatch:
@@ -73,10 +73,14 @@ jobs:
           grep -q 'flet-libcpp-shared==27.3.13750724' yt-dlp-android/library/build.gradle
           grep -q "abiFilters 'arm64-v8a'" yt-dlp-android/library/build.gradle
 
-      - name: Patch supported retry options into yt-dlp Android bridge
+      - name: Patch retry and format-sort options into yt-dlp Android bridge
         run: |
-          python patch_ytdlp_runner.py yt-dlp-android/library/src/main/python/ytdlp_runner.py
-          python -m py_compile yt-dlp-android/library/src/main/python/ytdlp_runner.py
+          RUNNER=yt-dlp-android/library/src/main/python/ytdlp_runner.py
+          python patch_ytdlp_runner.py "$RUNNER"
+          python -m py_compile "$RUNNER"
+          grep -Fq "'--format-sort':" "$RUNNER"
+          grep -Fq "'--format-sort-force':" "$RUNNER"
+          grep -Fq 'VANTA_RETRY_POLICY_2026_12' "$RUNNER"
 
       - name: Package the native C++ runtime required by curl-cffi
         run: |
@@ -109,7 +113,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VANTA-3.7.2-Android-APK
+          name: VANTA-3.8.0-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

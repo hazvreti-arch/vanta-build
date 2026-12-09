@@ -1,37 +1,36 @@
 #!/usr/bin/env python3
-"""Apply VANTA's conservative retry policy to the pinned yt-dlp Android bridge."""
+"""Apply VANTA's retry and format-selection options to the pinned yt-dlp Android bridge."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-MARKER = "# VANTA_RETRY_POLICY_2026_12"
+RETRY_MARKER = "# VANTA_RETRY_POLICY_2026_12"
+FORMAT_SORT_MARKER = "# VANTA_FORMAT_SORT_OPTIONS_2026_12"
 
 
 def patch_runner(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
-    if MARKER in source:
-        compile(source, str(path), "exec")
-        print("VANTA retry policy already applied")
-        return
+    changed = False
 
-    flag_anchor = "    '--user-agent':          ('_user_agent',          True),\n"
-    flag_replacement = flag_anchor + """    '--socket-timeout':       ('socket_timeout',          True),
+    if RETRY_MARKER not in source:
+        flag_anchor = "    '--user-agent':          ('_user_agent',          True),\n"
+        flag_replacement = flag_anchor + """    '--socket-timeout':       ('socket_timeout',          True),
     '--retries':              ('retries',                 True),
     '--fragment-retries':     ('fragment_retries',        True),
     '--extractor-retries':    ('extractor_retries',       True),
     '--file-access-retries':  ('file_access_retries',     True),
     '--sleep-requests':       ('sleep_interval_requests', True),
 """
-    if flag_anchor not in source:
-        raise SystemExit("yt-dlp bridge option-map anchor changed; patch needs review")
-    source = source.replace(flag_anchor, flag_replacement, 1)
+        if flag_anchor not in source:
+            raise SystemExit("yt-dlp bridge option-map anchor changed; patch needs review")
+        source = source.replace(flag_anchor, flag_replacement, 1)
 
-    typed_anchor = """            elif key == '_user_agent':
+        typed_anchor = """            elif key == '_user_agent':
                 opts.setdefault('http_headers', {})['User-Agent'] = val
             elif key == '_audio_format':
 """
-    typed_replacement = """            elif key == '_user_agent':
+        typed_replacement = """            elif key == '_user_agent':
                 opts.setdefault('http_headers', {})['User-Agent'] = val
             elif key in {
                 'retries', 'fragment_retries', 'extractor_retries',
@@ -42,18 +41,18 @@ def patch_runner(path: Path) -> None:
                 opts[key] = float(val)
             elif key == '_audio_format':
 """
-    if typed_anchor not in source:
-        raise SystemExit("yt-dlp bridge value-conversion anchor changed; patch needs review")
-    source = source.replace(typed_anchor, typed_replacement, 1)
+        if typed_anchor not in source:
+            raise SystemExit("yt-dlp bridge value-conversion anchor changed; patch needs review")
+        source = source.replace(typed_anchor, typed_replacement, 1)
 
-    return_anchor = (
-        "            i += 2\n"
-        "    return opts\n"
-        "\n\n"
-        "# ---------------------------------------------------------------------------\n"
-        "# Public API"
-    )
-    return_replacement = """            i += 2
+        return_anchor = (
+            "            i += 2\n"
+            "    return opts\n"
+            "\n\n"
+            "# ---------------------------------------------------------------------------\n"
+            "# Public API"
+        )
+        return_replacement = """            i += 2
 
     # VANTA_RETRY_POLICY_2026_12
     # Conservative waits reduce bursts; they do not evade access controls.
@@ -74,13 +73,28 @@ def patch_runner(path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # Public API"""
-    if return_anchor not in source:
-        raise SystemExit("yt-dlp bridge return anchor changed; patch needs review")
-    source = source.replace(return_anchor, return_replacement, 1)
+        if return_anchor not in source:
+            raise SystemExit("yt-dlp bridge return anchor changed; patch needs review")
+        source = source.replace(return_anchor, return_replacement, 1)
+        changed = True
+
+    if FORMAT_SORT_MARKER not in source:
+        sort_anchor = "    '--format':              ('format',              True),\n"
+        sort_replacement = sort_anchor + """    # VANTA_FORMAT_SORT_OPTIONS_2026_12
+    '--format-sort':          ('format_sort',         True),
+    '--format-sort-force':    ('format_sort_force',   False),
+"""
+        if sort_anchor not in source:
+            raise SystemExit("yt-dlp format option-map anchor changed; patch needs review")
+        source = source.replace(sort_anchor, sort_replacement, 1)
+        changed = True
 
     compile(source, str(path), "exec")
-    path.write_text(source, encoding="utf-8")
-    print(f"Patched {path}")
+    if changed:
+        path.write_text(source, encoding="utf-8")
+        print(f"Patched {path}")
+    else:
+        print("VANTA yt-dlp bridge patches already applied")
 
 
 if __name__ == "__main__":

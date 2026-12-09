@@ -13,16 +13,11 @@ and license terms continue to apply.
 This library bundles yt-dlp, CPython and supporting components. Their own
 licenses and notices are included by the dependency and remain applicable.
 
-## FFmpegKit maintained fork
+## Media muxing
 
-- Project: https://github.com/ffmpegkit-maintained/ffmpeg
-- Artifact: `dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.7`
-- License: GNU Lesser General Public License v3.0 (LGPL-3.0)
-- License text: https://github.com/ffmpegkit-maintained/ffmpeg/blob/main/LICENSE
-
-VANTA uses FFmpegKit for stream-copy muxing. It does not re-encode downloaded
-streams. The corresponding source and release materials are available from the
-project link above.
+VANTA does not bundle or invoke FFmpeg/FFmpegKit. Video downloads use a single
+source format that already contains audio and video, so the app does not run a
+local stream-muxing or re-encoding step.
 
 ## AndroidX and Jetpack Compose
 

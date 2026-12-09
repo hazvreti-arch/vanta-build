@@ -102,9 +102,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -318,7 +318,7 @@ private fun VantaTheme(content: @Composable () -> Unit) {
 @Composable
 private fun VantaApp(sharedUrl: String) {
     val context = LocalContext.current
-    val items by DownloadStore.items.collectAsState()
+    val items by DownloadStore.items.collectAsStateWithLifecycle()
     var url by rememberSaveable { mutableStateOf(sharedUrl) }
     var quality by rememberSaveable { mutableStateOf("best") }
     var mode by rememberSaveable { mutableStateOf("video") }
@@ -398,7 +398,7 @@ private fun VantaApp(sharedUrl: String) {
                 )
 
                 VantaTab.SETTINGS -> SettingsScreen(
-                    items = items,
+                    itemCount = items.size,
                     bottomSpace = bottomSpace
                 )
             }
@@ -914,7 +914,7 @@ private fun HomeScreen(
         }
 
         Text(
-            "VANTA 3.0 · dosyaların cihazında kalır",
+            "VANTA 3.8.0 · dosyaların cihazında kalır",
             color = Vanta.Muted.copy(alpha = 0.7f),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
@@ -1667,7 +1667,6 @@ private fun DownloadCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(tween(260))
             .clip(shape)
             .background(Vanta.Surface)
             .border(1.dp, Vanta.LineSoft, shape)
@@ -1884,7 +1883,7 @@ private fun InfoBanner(text: String, color: Color, icon: ImageVector) {
 /* ───────────────────────────── Settings ───────────────────────────── */
 
 @Composable
-private fun SettingsScreen(items: List<DownloadItem>, bottomSpace: Dp) {
+private fun SettingsScreen(itemCount: Int, bottomSpace: Dp) {
     ScreenScaffold(bottomSpace) {
         VantaTopBar()
         ScreenHeader(
@@ -1905,7 +1904,7 @@ private fun SettingsScreen(items: List<DownloadItem>, bottomSpace: Dp) {
                 icon = Icons.Rounded.History,
                 tint = Vanta.Green,
                 title = "yerel geçmiş",
-                value = "${items.size} kayıt · yalnızca bu cihazda",
+                value = "$itemCount kayıt · yalnızca bu cihazda",
                 showDivider = false
             )
         }
@@ -1922,7 +1921,7 @@ private fun SettingsScreen(items: List<DownloadItem>, bottomSpace: Dp) {
                 icon = Icons.Rounded.AutoAwesome,
                 tint = Vanta.AccentSoft,
                 title = "arayüz",
-                value = "VANTA 3.1 · tek akış indirme",
+                value = "VANTA 3.8.0 · tek akış indirme",
                 showDivider = false
             )
         }
@@ -2028,7 +2027,7 @@ private fun SettingsRow(
 
 private fun validHost(raw: String): String? {
     val parsed = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return null
-    if (parsed.scheme !in listOf("http", "https")) return null
+    if (parsed.scheme?.lowercase() !in listOf("http", "https")) return null
     return parsed.host?.takeIf { it.isNotBlank() }
 }
 
@@ -2043,7 +2042,7 @@ private fun enqueueDownload(
     val parsed = runCatching { Uri.parse(clean) }.getOrNull()
     if (
         parsed == null ||
-        parsed.scheme !in listOf("http", "https") ||
+        parsed.scheme?.lowercase() !in listOf("http", "https") ||
         parsed.host.isNullOrBlank()
     ) {
         Toast.makeText(context, "geçerli bir bağlantı gir", Toast.LENGTH_SHORT).show()

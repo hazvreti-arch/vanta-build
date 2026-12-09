@@ -1,6 +1,7 @@
 package com.vanta.app
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -27,6 +28,8 @@ data class DownloadItem(
 object DownloadStore {
     private const val PREFS = "vanta_local_store"
     private const val KEY_ITEMS = "download_items"
+    private const val MAX_HISTORY_ITEMS = 80
+    private const val TAG = "VANTA_DownloadStore"
     private val lock = Any()
     private val mutableItems = MutableStateFlow<List<DownloadItem>>(emptyList())
     val items = mutableItems.asStateFlow()
@@ -35,13 +38,15 @@ object DownloadStore {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_ITEMS, "[]") ?: "[]"
 
-        val restored = runCatching {
+        val parsed = runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index ->
                 val obj = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = obj.optString("id").takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
                 val savedStatus = obj.optString("status", "interrupted")
                 DownloadItem(
-                    id = obj.optString("id"),
+                    id = id,
                     url = obj.optString("url"),
                     title = obj.optString("title", "Medya"),
                     mode = obj.optString("mode", "video"),
@@ -49,21 +54,26 @@ object DownloadStore {
                     status = if (savedStatus == "running" || savedStatus == "queued") {
                         "interrupted"
                     } else savedStatus,
-                    progress = obj.optDouble("progress", 0.0).toFloat(),
-                    etaSeconds = obj.optLong("etaSeconds", 0L),
+                    progress = obj.optDouble("progress", 0.0).toFloat().coerceIn(0f, 100f),
+                    etaSeconds = obj.optLong("etaSeconds", 0L).coerceAtLeast(0L),
                     detail = obj.optString("detail"),
                     error = obj.optString("error"),
                     fileUri = obj.optString("fileUri"),
                     fileName = obj.optString("fileName"),
                     mimeType = obj.optString("mimeType"),
-                    sizeBytes = obj.optLong("sizeBytes", 0L),
+                    sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
                     createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                 )
-            }.sortedByDescending { it.createdAt }
-        }.getOrDefault(emptyList())
+            }
+        }
 
-        mutableItems.value = restored
-        persist(context, restored)
+        val restored = parsed.getOrElse {
+            Log.w(TAG, "Saved download history could not be parsed; keeping original data", it)
+            emptyList()
+        }
+        val retained = trimRows(restored)
+        mutableItems.value = retained
+        if (parsed.isSuccess) persist(context, retained)
     }
 
     /**
@@ -96,19 +106,29 @@ object DownloadStore {
     }
 
     fun upsert(context: Context, item: DownloadItem) = synchronized(lock) {
-        val updated = (listOf(item) + mutableItems.value.filterNot { it.id == item.id })
-            .sortedByDescending { it.createdAt }
-            .take(80)
+        val updated = trimRows(listOf(item) + mutableItems.value.filterNot { it.id == item.id })
         mutableItems.value = updated
         persist(context, updated)
     }
 
     fun clearFinished(context: Context) = synchronized(lock) {
-        val updated = mutableItems.value.filter {
+        val updated = trimRows(mutableItems.value.filter {
             it.status == "queued" || it.status == "running" || it.status == "interrupted"
-        }
+        })
         mutableItems.value = updated
         persist(context, updated)
+    }
+
+    private fun trimRows(rows: List<DownloadItem>): List<DownloadItem> {
+        val sorted = rows.sortedByDescending { it.createdAt }
+        val active = sorted.filter {
+            it.status == "queued" || it.status == "running" || it.status == "interrupted"
+        }
+        val historyLimit = (MAX_HISTORY_ITEMS - active.size).coerceAtLeast(0)
+        val history = sorted.filterNot {
+            it.status == "queued" || it.status == "running" || it.status == "interrupted"
+        }.take(historyLimit)
+        return (active + history).sortedByDescending { it.createdAt }
     }
 
     private fun persist(context: Context, rows: List<DownloadItem>) {

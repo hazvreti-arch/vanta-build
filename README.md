@@ -1,27 +1,35 @@
-# VANTA Android 3.7.2
+# VANTA Android 3.8.0
 
 VANTA is a native Android media downloader. The interface is built with Jetpack Compose; extraction, queue state, single-stream extraction and file saving run on the phone.
 
 **No VANTA Flask/Render backend and no WebView.** The app does not send media URLs or download tasks to a VANTA server.
 
+## What's new in 3.8.0
+
+- Fixes the Android yt-dlp bridge so format-sort and format-sort-force options actually reach yt-dlp
+- Starts the foreground service before every early-return path and closes a queue-idle race
+- Preserves active queue items even when download history grows beyond 80 entries
+- Avoids clearing saved history if its local JSON cannot be parsed
+- Throttles progress persistence and uses lifecycle-aware Compose state collection to reduce unnecessary UI work
+- Uses versionCode 15 and publishes `VANTA-3.8.0-Android-APK`
+
 ## What's new in 3.7.2
 
 - Treats portrait and landscape dimensions separately so vertical 1080p videos are not incorrectly capped to 720p
-- Publishes a unique `VANTA-3.7.2-Android-APK` artifact
+- Uses versionCode 14 and publishes `VANTA-3.7.2-Android-APK`
 
 ## What's new in 3.7.1
 
 - Caps the default **best** video choice at 1080p for phone-friendly playback
 - Sorts video formats by the requested resolution, H.264 compatibility, and available video bitrate
 - Applies the same bitrate-aware selection to manual resolution choices
-- Publishes a unique `VANTA-3.7.1-Android-APK` build artifact
+- Uses versionCode 13 and publishes `VANTA-3.7.1-Android-APK`
 
 ## What's new in 3.7.0
 
 - Improves yt-dlp retry and timeout configuration and retains extractor diagnostics
 - Applies per-source cooldowns after rate-limit responses
-- Builds as versionCode 14 so Android recognizes this as a newer install/update
-- Publishes a uniquely named `VANTA-3.7.2-Android-APK` artifact
+- Uses versionCode 12 and publishes `VANTA-3.7.0-Android-APK`
 
 ## What's new in 3.6
 
@@ -63,9 +71,9 @@ Use the app only for media you own or have permission to download, and follow th
 ## Build the APK
 
 1. Open the **Actions** tab in this repository.
-2. Select **Build VANTA Standalone APK**.
+2. Select **Build VANTA 3.8.0 Android APK**.
 3. Open the newest successful run.
-4. Download the `VANTA-3.7.0-Android-APK` artifact.
+4. Download the `VANTA-3.8.0-Android-APK` artifact.
 5. Extract the ZIP and install `app-debug.apk`.
 
 The workflow creates a debug-signed APK for device testing, not a Play Store release. Package ID `com.vanta.app.v3` keeps it separate from the earlier test packages.

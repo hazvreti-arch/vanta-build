@@ -76,6 +76,12 @@ class VantaDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // startForegroundService must enter foreground before any early return.
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("indirme kuyruğu hazırlanıyor", activeProgress)
+        )
+
         if (intent == null || intent.action == ACTION_RESUME) {
             DownloadStore.requeueInterrupted(this)
         }
@@ -86,44 +92,56 @@ class VantaDownloadService : Service() {
             val mode = intent.getStringExtra(EXTRA_MODE) ?: "video"
             val quality = intent.getStringExtra(EXTRA_QUALITY) ?: "best"
 
-            if (url.isBlank()) {
-                stopSelfResult(startId)
-                return START_NOT_STICKY
-            }
+            val parsed = runCatching { Uri.parse(url) }.getOrNull()
+            val validUrl = parsed != null &&
+                parsed.scheme?.lowercase() in listOf("http", "https") &&
+                !parsed.host.isNullOrBlank()
 
-            val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "Medya"
-            val current = DownloadStore.items.value.firstOrNull { it.id == id }
-            val queued = (current ?: DownloadItem(
-                id = id,
-                url = url,
-                title = host,
-                mode = mode,
-                quality = quality,
-                status = "queued"
-            )).copy(
-                url = url,
-                mode = mode,
-                quality = quality,
-                status = "queued",
-                error = "",
-                detail = "sırada"
-            )
-            DownloadStore.upsert(this, queued)
+            if (!validUrl) {
+                DownloadStore.items.value.firstOrNull { it.id == id }?.let { current ->
+                    DownloadStore.upsert(
+                        this,
+                        current.copy(
+                            status = "error",
+                            detail = "geçersiz bağlantı",
+                            error = "geçerli bir http veya https bağlantısı gir."
+                        )
+                    )
+                }
+            } else {
+                val host = parsed?.host ?: "Medya"
+                val current = DownloadStore.items.value.firstOrNull { it.id == id }
+                val queued = (current ?: DownloadItem(
+                    id = id,
+                    url = url,
+                    title = host,
+                    mode = mode,
+                    quality = quality,
+                    status = "queued"
+                )).copy(
+                    url = url,
+                    mode = mode,
+                    quality = quality,
+                    status = "queued",
+                    error = "",
+                    detail = "sırada"
+                )
+                DownloadStore.upsert(this, queued)
+            }
         }
 
         val hasQueued = DownloadStore.items.value.any { it.status == "queued" }
         if (!hasQueued) {
-            stopSelfResult(startId)
+            if (stopSelfResult(startId)) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                serviceActive = false
+            }
             return START_NOT_STICKY
         }
 
         synchronized(stateLock) {
             if (!workerRunning) {
                 workerRunning = true
-                startForeground(
-                    NOTIFICATION_ID,
-                    buildNotification("indirme kuyruğu hazırlanıyor", activeProgress)
-                )
                 acquireWakeLock()
                 executor.execute { processQueue(startId) }
             } else {
@@ -184,11 +202,24 @@ class VantaDownloadService : Service() {
             }
 
             if (next == null) {
-                synchronized(stateLock) { workerRunning = false }
+                // Re-check inside the same lock used by onStartCommand. A new task
+                // may have arrived after the first queue snapshot was read.
+                val becameIdle = synchronized(stateLock) {
+                    if (DownloadStore.items.value.any { it.status == "queued" }) {
+                        false
+                    } else {
+                        workerRunning = false
+                        true
+                    }
+                }
+                if (!becameIdle) continue
+
                 releaseWakeLock()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                serviceActive = false
-                stopSelfResult(startId)
+                // Do not remove a newer start command's notification.
+                if (stopSelfResult(startId)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    serviceActive = false
+                }
                 return
             }
 
@@ -420,10 +451,9 @@ class VantaDownloadService : Service() {
 
         if (item.mode != "audio") {
             val qualityCap = item.quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
-            // Prefer the requested resolution cap, H.264 for device compatibility,
-            // and then higher video bitrate so a low-bitrate 1080p rendition is not
-            // chosen ahead of a better rendition at the same resolution.
-            request.addOption("--format-sort", "res:$qualityCap,vcodec:h264,vbr,fps,ext:mp4,br")
+            // "res" uses the smaller dimension, so the sort works for portrait and
+            // landscape video. Prefer a phone-friendly codec, then higher bitrate.
+            request.addOption("--format-sort", "res:$qualityCap,codec:h264,br,fps")
             request.addOption("--format-sort-force")
         }
 
@@ -493,9 +523,9 @@ class VantaDownloadService : Service() {
             lastProgress = monotonic
 
             val now = SystemClock.elapsedRealtime()
-            val shouldPublish = now - lastProgressPublishAt >= 400L ||
-                monotonic - lastStoredProgress >= 0.8f ||
-                clean >= 99.9f
+            val shouldPublish = clean >= 99.9f ||
+                (now - lastProgressPublishAt >= 1_000L &&
+                    monotonic - lastStoredProgress >= 0.5f)
 
             if (!shouldPublish) {
                 null
@@ -598,7 +628,7 @@ class VantaDownloadService : Service() {
                         copiedBytes += read
 
                         val now = SystemClock.elapsedRealtime()
-                        if (now - lastCopyUpdate >= 500L || copiedBytes >= totalBytes) {
+                        if (now - lastCopyUpdate >= 1_000L || copiedBytes >= totalBytes) {
                             val fraction = (copiedBytes.toDouble() / totalBytes.toDouble())
                                 .coerceIn(0.0, 1.0)
                             val copyProgress = (97f + fraction.toFloat() * 2.8f)
@@ -645,8 +675,6 @@ class VantaDownloadService : Service() {
                 "tiktok indirme isteğine beklenmeyen yanıt verdi. biraz bekleyip tekrar dene; içerik herkese açık ve indirilebilir olmayabilir."
             "unexpected response from webpage request" in lower ->
                 "kaynak site indirme isteğine beklenmeyen yanıt verdi. bağlantıyı tarayıcıda açıp daha sonra tekrar dene."
-            "http error 429" in lower || "too many requests" in lower ->
-                "kaynak site çok fazla istek algıladı. bir süre bekleyip tekrar dene."
             "http error 403" in lower || "403 forbidden" in lower ->
                 "kaynak site bu indirme isteğini reddetti. içerik herkese açık değilse indirilemeyebilir."
             "sign in to confirm" in lower || "login required" in lower || "authentication required" in lower ->
