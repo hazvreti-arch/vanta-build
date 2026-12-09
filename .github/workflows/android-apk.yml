@@ -1,4 +1,4 @@
-name: Build VANTA 3.8.0 Android APK
+name: Build VANTA 3.8.1 Android APK
 
 on:
   workflow_dispatch:
@@ -8,6 +8,7 @@ on:
       - 'app/**'
       - '*.gradle.kts'
       - 'patch_ytdlp_runner.py'
+      - 'tests/**'
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - '.github/workflows/android-apk.yml'
@@ -17,6 +18,8 @@ on:
     branches: [ main ]
     paths:
       - 'app/**'
+      - 'tests/**'
+      - 'patch_ytdlp_runner.py'
       - '*.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle.properties'
@@ -78,9 +81,11 @@ jobs:
           RUNNER=yt-dlp-android/library/src/main/python/ytdlp_runner.py
           python patch_ytdlp_runner.py "$RUNNER"
           python -m py_compile "$RUNNER"
+          python tests/test_ytdlp_bridge_patch.py "$RUNNER"
           grep -Fq "'--format-sort':" "$RUNNER"
           grep -Fq "'--format-sort-force':" "$RUNNER"
           grep -Fq 'VANTA_RETRY_POLICY_2026_12' "$RUNNER"
+          grep -Fq 'VANTA_FORMAT_SORT_VALUES_2026_12' "$RUNNER"
 
       - name: Package the native C++ runtime required by curl-cffi
         run: |
@@ -113,7 +118,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: VANTA-3.8.0-Android-APK
+          name: VANTA-3.8.1-Android-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

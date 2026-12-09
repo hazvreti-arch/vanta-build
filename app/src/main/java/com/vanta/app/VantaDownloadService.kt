@@ -26,6 +26,8 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 class VantaDownloadService : Service() {
     companion object {
@@ -48,6 +50,9 @@ class VantaDownloadService : Service() {
 
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val stateLock = Any()
+    private val queueLock = ReentrantLock()
+    private val queueChanged = queueLock.newCondition()
+    private var queueVersion = 0L
     @Volatile private var workerRunning = false
     @Volatile private var activeProgress = 0
     private val progressLock = Any()
@@ -83,7 +88,7 @@ class VantaDownloadService : Service() {
         )
 
         if (intent == null || intent.action == ACTION_RESUME) {
-            DownloadStore.requeueInterrupted(this)
+            if (DownloadStore.requeueInterrupted(this)) signalQueueChanged()
         }
 
         if (intent?.action == ACTION_ENQUEUE) {
@@ -127,6 +132,7 @@ class VantaDownloadService : Service() {
                     detail = "sırada"
                 )
                 DownloadStore.upsert(this, queued)
+                signalQueueChanged()
             }
         }
 
@@ -171,8 +177,28 @@ class VantaDownloadService : Service() {
         wakeLock = null
     }
 
+    private fun currentQueueVersion(): Long {
+        queueLock.lock()
+        return try {
+            queueVersion
+        } finally {
+            queueLock.unlock()
+        }
+    }
+
+    private fun signalQueueChanged() {
+        queueLock.lock()
+        try {
+            queueVersion += 1L
+            queueChanged.signalAll()
+        } finally {
+            queueLock.unlock()
+        }
+    }
+
     private fun processQueue(startId: Int) {
         while (true) {
+            val observedQueueVersion = currentQueueVersion()
             val queued = DownloadStore.items.value
                 .filter { it.status == "queued" }
                 .sortedBy { it.createdAt }
@@ -188,7 +214,14 @@ class VantaDownloadService : Service() {
                 val waitSeconds = ((waitMs + 999L) / 1_000L).coerceAtLeast(1L)
                 updateNotification("kaynak bekleme süresi · ${waitSeconds} sn", activeProgress)
                 try {
-                    Thread.sleep(waitMs.coerceAtMost(30_000L))
+                    queueLock.lock()
+                    try {
+                        if (queueVersion == observedQueueVersion) {
+                            queueChanged.await(waitMs.coerceAtMost(30_000L), TimeUnit.MILLISECONDS)
+                        }
+                    } finally {
+                        queueLock.unlock()
+                    }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     synchronized(stateLock) { workerRunning = false }
@@ -353,7 +386,7 @@ class VantaDownloadService : Service() {
                 .getMimeTypeFromExtension(finalFile.extension.lowercase())
                 ?: if (item.mode == "audio") "audio/*" else "video/*"
 
-            updateTask(item, 98f, "dosya Downloads klasörüne kaydediliyor", 0)
+            updateTask(item, 97f, "dosya Downloads klasörüne kaydediliyor", 0)
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=media_store_copy_start bytes=${finalFile.length()}")
             val savedUri = publishToDownloads(finalFile, mime, item)
             Log.i("VANTA_PIPELINE", "task=${item.id} stage=media_store_copy_complete uri=$savedUri")
@@ -453,7 +486,7 @@ class VantaDownloadService : Service() {
             val qualityCap = item.quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
             // "res" uses the smaller dimension, so the sort works for portrait and
             // landscape video. Prefer a phone-friendly codec, then higher bitrate.
-            request.addOption("--format-sort", "res:$qualityCap,codec:h264,br,fps")
+            request.addOption("--format-sort", "res:$qualityCap,vcodec:h264,br,fps")
             request.addOption("--format-sort-force")
         }
 
@@ -608,12 +641,12 @@ class VantaDownloadService : Service() {
             ?: throw IllegalStateException("telefonun Downloads klasörüne kayıt açılamadı.")
 
         try {
-            val output = contentResolver.openOutputStream(uri, "w")
-                ?: throw IllegalStateException("dosya yazma akışı açılamadı.")
             val totalBytes = source.length()
             if (totalBytes <= 0L) {
                 throw IllegalStateException("oluşturulan medya dosyası boş.")
             }
+            val output = contentResolver.openOutputStream(uri, "w")
+                ?: throw IllegalStateException("dosya yazma akışı açılamadı.")
 
             val buffer = ByteArray(256 * 1024)
             var copiedBytes = 0L

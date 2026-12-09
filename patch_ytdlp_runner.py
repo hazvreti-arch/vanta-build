@@ -7,6 +7,7 @@ from pathlib import Path
 
 RETRY_MARKER = "# VANTA_RETRY_POLICY_2026_12"
 FORMAT_SORT_MARKER = "# VANTA_FORMAT_SORT_OPTIONS_2026_12"
+FORMAT_SORT_VALUE_MARKER = "# VANTA_FORMAT_SORT_VALUES_2026_12"
 
 
 def patch_runner(path: Path) -> None:
@@ -87,6 +88,31 @@ def patch_runner(path: Path) -> None:
         if sort_anchor not in source:
             raise SystemExit("yt-dlp format option-map anchor changed; patch needs review")
         source = source.replace(sort_anchor, sort_replacement, 1)
+        changed = True
+
+    if FORMAT_SORT_VALUE_MARKER not in source:
+        value_anchor = """            elif key in {
+                'retries', 'fragment_retries', 'extractor_retries',
+                'file_access_retries',
+            }:
+                opts[key] = int(val)
+            elif key in {'socket_timeout', 'sleep_interval_requests'}:
+                opts[key] = float(val)
+"""
+        value_replacement = """            # VANTA_FORMAT_SORT_VALUES_2026_12
+            elif key == 'format_sort':
+                opts[key] = [part.strip() for part in val.split(',') if part.strip()]
+            elif key in {
+                'retries', 'fragment_retries', 'extractor_retries',
+                'file_access_retries',
+            }:
+                opts[key] = int(val)
+            elif key in {'socket_timeout', 'sleep_interval_requests'}:
+                opts[key] = float(val)
+"""
+        if value_anchor not in source:
+            raise SystemExit("yt-dlp format-sort value conversion anchor changed; patch needs review")
+        source = source.replace(value_anchor, value_replacement, 1)
         changed = True
 
     compile(source, str(path), "exec")

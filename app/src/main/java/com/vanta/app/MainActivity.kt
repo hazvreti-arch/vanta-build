@@ -318,7 +318,7 @@ private fun VantaTheme(content: @Composable () -> Unit) {
 @Composable
 private fun VantaApp(sharedUrl: String) {
     val context = LocalContext.current
-    val items by DownloadStore.items.collectAsStateWithLifecycle()
+    val summary by DownloadStore.summary.collectAsStateWithLifecycle()
     var url by rememberSaveable { mutableStateOf(sharedUrl) }
     var quality by rememberSaveable { mutableStateOf("best") }
     var mode by rememberSaveable { mutableStateOf("video") }
@@ -333,7 +333,7 @@ private fun VantaApp(sharedUrl: String) {
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomSpace = if (imeVisible) 28.dp else NavBarHeight + navInset + 44.dp
-    val activeCount = items.count { it.status == "queued" || it.status == "running" }
+    val activeCount = summary.activeCount
 
     Box(
         modifier = Modifier
@@ -365,7 +365,6 @@ private fun VantaApp(sharedUrl: String) {
                     onModeChange = { mode = it },
                     quality = quality,
                     onQualityChange = { quality = it },
-                    items = items,
                     onPaste = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         val clip = clipboard.primaryClip
@@ -386,7 +385,6 @@ private fun VantaApp(sharedUrl: String) {
                 )
 
                 VantaTab.DOWNLOADS -> DownloadsScreen(
-                    downloads = items,
                     filter = filter,
                     onFilterChange = { filter = it },
                     onClear = { DownloadStore.clearFinished(context) },
@@ -398,7 +396,7 @@ private fun VantaApp(sharedUrl: String) {
                 )
 
                 VantaTab.SETTINGS -> SettingsScreen(
-                    itemCount = items.size,
+                    itemCount = summary.itemCount,
                     bottomSpace = bottomSpace
                 )
             }
@@ -813,7 +811,6 @@ private fun HomeScreen(
     onModeChange: (String) -> Unit,
     quality: String,
     onQualityChange: (String) -> Unit,
-    items: List<DownloadItem>,
     onPaste: () -> Unit,
     onEnqueue: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -822,6 +819,7 @@ private fun HomeScreen(
     onRetry: (DownloadItem) -> Unit,
     bottomSpace: Dp
 ) {
+    val items by DownloadStore.items.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
 
@@ -914,7 +912,7 @@ private fun HomeScreen(
         }
 
         Text(
-            "VANTA 3.8.0 · dosyaların cihazında kalır",
+            "VANTA 3.8.1 · dosyaların cihazında kalır",
             color = Vanta.Muted.copy(alpha = 0.7f),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
@@ -1483,7 +1481,6 @@ private fun ActiveSpotlight(item: DownloadItem) {
 
 @Composable
 private fun DownloadsScreen(
-    downloads: List<DownloadItem>,
     filter: DownloadFilter,
     onFilterChange: (DownloadFilter) -> Unit,
     onClear: () -> Unit,
@@ -1493,9 +1490,10 @@ private fun DownloadsScreen(
     onAddNew: () -> Unit,
     bottomSpace: Dp
 ) {
+    val downloads by DownloadStore.items.collectAsStateWithLifecycle()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val filtered = remember(downloads, filter) { downloads.filter { filter.matches(it.status) } }
-    val canClear = downloads.any { it.status == "done" || it.status == "error" }
+    val canClear = downloads.any { it.status == "done" }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -1921,7 +1919,7 @@ private fun SettingsScreen(itemCount: Int, bottomSpace: Dp) {
                 icon = Icons.Rounded.AutoAwesome,
                 tint = Vanta.AccentSoft,
                 title = "arayüz",
-                value = "VANTA 3.8.0 · tek akış indirme",
+                value = "VANTA 3.8.1 · tek akış indirme",
                 showDivider = false
             )
         }
