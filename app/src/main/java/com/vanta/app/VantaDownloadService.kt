@@ -385,9 +385,9 @@ class VantaDownloadService : Service() {
         // "best" is intentionally capped at 1080p for smooth, broadly compatible
         // playback on phones. Explicit quality choices keep their own upper limit.
         val cap = quality.toIntOrNull()?.coerceIn(144, 4320) ?: 1080
-        // Pick the best single-file A/V stream at or below the cap. Format sorting
+        // Handle both landscape (height) and portrait (width) dimensions. Format sorting
         // below prefers H.264 and then the highest available video bitrate.
-        return "best[height<=$cap]"
+        return "best[height<=$cap]/best[width<=$cap]"
     }
 
     private fun startStreamDownload(

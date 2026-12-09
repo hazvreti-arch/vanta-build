@@ -12,8 +12,8 @@ android {
         applicationId = "com.vanta.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 13
-        versionName = "3.7.1"
+        versionCode = 14
+        versionName = "3.7.2"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
